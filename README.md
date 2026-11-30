@@ -8,7 +8,7 @@ NormalDiscGolf is available under the terms in [LICENSE](LICENSE).
 
 Use Java 21 and run `./gradlew build` to build `build/libs/NormalDiscGolf-1.0-SNAPSHOT-all.jar`. The plugin compiles to Java 17 bytecode against the 1.19.4 Bukkit API. Drop the same jar into `plugins` on Paper 1.19.4 with Java 17, Paper 1.21.8 with Java 21, or Paper 26.3 with Java 25. NDG creates its configuration, resource pack, and clubhouse automatically. WorldEdit is optional for schematic integration. Install a WorldEdit release that supports your Minecraft server version if you use schematics.
 
-To build the beta, run `./gradlew build "-Pversion=1.0.0-beta.1"` and use `build/libs/NormalDiscGolf-1.0.0-beta.1-all.jar`. Procedural courses build their obstacles, tees, and baskets in-game.
+To build the beta, run `./gradlew build "-Pversion=1.0.0-beta.2"` and use `build/libs/NormalDiscGolf-1.0.0-beta.2-all.jar`. Procedural courses build their obstacles, tees, and baskets in-game.
 
 Paper 1.19.4 uses the format 13 export and CustomModelData for disc models. Flights and baskets use display entities. Menu controls use vanilla item icons on that release. The modern export covers formats 64.0 through 97.1, including Minecraft 26.3. If you host NDG's pack over HTTPS, use the ZIP exported by the target server and update the hosted copy after changing Minecraft versions.
 
@@ -29,6 +29,7 @@ Choose **Launch Test Round** to play one private practice hole on the selected t
 | Command | What it does |
 | --- | --- |
 | `/ndg admin status` | Show the active course defaults, clubhouse and pack delivery status, and pending changes. |
+| `/ndg admin diagnostics` | Export a local JSON bug report with build information, course recipes, pack status, and recent NDG errors. |
 | `/ndg admin check` | Validate the saved config and show paths for invalid or unknown keys. |
 | `/ndg admin list [prefix] [page]` | Browse settings by key, including configured terrain profiles. |
 | `/ndg admin get <setting>` | Compare the active and saved values. |
@@ -39,6 +40,12 @@ Choose **Launch Test Round** to play one private practice hole on the selected t
 Each successful in-game edit saves the previous file as `config.yml.bak`. You can also edit `config.yml` directly and use **Check Config** and **Apply Saved Changes**. Clubhouse creation and resource-pack delivery settings take effect after a server restart. Existing Daily layouts, defined weekly events, and open seasons keep their saved settings.
 
 For a shorter default round, set `course.holes` to `6`. To create a preset, start with `/ndg admin set course.profiles.short-woodland.terrain woodland`, then set `course.profiles.short-woodland.holes` to `6`. Set `course.profile` to `short-woodland` to make it the server default. For remote custom models, publish the exported ZIP at a public HTTPS URL and set `resource-pack.url` and `resource-pack.serve: false`. Setup Status shows how the server is configured to deliver it.
+
+### Bug reports
+
+Use **Export Diagnostics** from `/ndg admin` or run `/ndg admin diagnostics` in game or from the console. The JSON file appears under `plugins/NormalDiscGolf/diagnostics/`. It includes the plugin, Java, and server versions, the effective seed and preset for generated courses, the pack checksum and anonymous client outcomes, and NDG warning and error locations from the current server session. Failed course preparations remain in the recent course history after players return to the lobby.
+
+The report summarizes errors by timestamp, severity, exception type, and NDG code location. Pack delivery and player counts use aggregate statuses. An admin can attach the file to a bug report with the steps that triggered the issue.
 
 ### Backups and upgrades
 
@@ -95,6 +102,7 @@ For a restore, open the preview, review the affected files, and use the displaye
 - Open `/ndg menu` and select a mode to see its open lobbies. Each lobby shows the terrain, course seed, hole count, players queued, and preparation status. Choose a lobby to join it or use **Quick Join** to fill an open lobby first. Use **New Lobby** or select a terrain to start a separate queue. The terrain choices follow the server's course settings.
 - Your current lobby is marked in the browser. Choose another lobby or **New Lobby** to move your place in the queue. Party leaders can move the whole party. If the destination fills or closes, everyone keeps their previous place.
 - Open **Disc Golf Guide** from the round picker or clubhouse, or use `/ndg guide`. It explains aim, timing, camera and lie controls and links to practice, your bag, and the Daily Course.
+- New players get an optional **Putting Lesson** at the clubhouse. A starter putter and a four-block tee let them practice aiming, locking power, and releasing on green. After the putt they can retry or open the round picker. Complete the lesson or use `/ndg guide skip` to dismiss the invitation. Replay it anytime from **Putting Lesson** in `/ndg guide`.
 - FFA allows up to eight players and can start solo after the queue countdown. Doubles requires at least two complete teams. Parties of four form two teams; parties of two remain teammates.
 - Course preparation starts while players are queued. Lobbies stay open during preparation, and a bar shows progress. Each generated hole opens with a six-second flyover. Follow the gold dots along the fairway, check the color-coded hazard cue, and look for the light above the basket. Sneak or use `/ndg skip` to skip it.
 - Choose a putter, midrange, or driver from the hotbar. Right-click to start the power meter, aim, then click to release. Swap hands (normally F) to switch backhand/forehand.
@@ -375,12 +383,14 @@ delivery status are recorded in `plugins/NormalDiscGolf/ranked-seasons.yml`.
 
 ## Parkland Clubhouse
 
-NDG builds a timber clubhouse near the overworld spawn on first startup. Open **Clubhouse** in `/ndg menu` or use `/ndg clubhouse visit` to go straight to its entrance. The original world spawn stays in place. Set `clubhouse.enabled: false` before first startup to skip building the site on a server with its own lobby.
+NDG builds a timber clubhouse near the overworld spawn on first startup. Open **Clubhouse** in `/ndg menu` or use `/ndg clubhouse visit` to go straight to its entrance. The clubhouse uses framed display-entity panels that work with the vanilla client. Existing clubhouses gain the panels at their saved site on restart. Set `clubhouse.enabled: false` before first startup to skip building the site on a server with its own lobby.
 
-- Right-click the **Pro Shop** sign to see the rotating rack and the next restock. Open a disc and select **Try in Practice** to borrow it before buying.
-- Check the **Daily Top 3** board or right-click the **Daily Course** sign for the full standings and a queue shortcut.
-- Open **Practice Lanes** from the clubhouse, right-click the **Putting Green** sign, or use `/ndg practice`. Choose a loaner disc and a tee. The putting green offers 4-, 8-, and 12-block putts. The Driving Lane has a 96-block target and distance markers. The Wooded Gap has a 44-block target and a low opening between the trees. Use `/ndg practice tee <4|8|12|drive|gap>` to switch tees.
+- Right-click **Pro Shop** to see the rotating rack and the next restock. Choose **Try in Practice** for a quick loaner throw or **Try on the Range** to test the shop disc against a packed disc on the Driving Lane or Wooded Gap.
+- From a range trial, open `/ndg practice` to switch discs at the same tee. **Compare Flight Paths** shows the latest shop throw in aqua and the latest bag throw in gold, with a marker at each finish. **Back to Shop Offer** opens the original listing.
+- The **Daily Leaderboard** panel shows today's top three scores. Right-click it for full standings and a queue shortcut. The **Play a Round** and **Course Library** panels open their menus directly.
+- Right-click **Practice** or use `/ndg practice` to choose a loaner disc and a tee. The putting green offers 4-, 8-, and 12-block putts. The Driving Lane has a 96-block target and distance markers. The Wooded Gap has a 44-block target and a low opening between the trees. Right-click a tee panel or use `/ndg practice tee <4|8|12|drive|gap>` to switch tees.
 - Lock power, then click on green to release. Use **Repeat from Current Tee** or `/ndg practice repeat` to aim again from the same lie. **Compare Last Two Throws** or `/ndg practice compare` shows your earlier path in aqua and latest path in gold, with each disc and distance in chat. Comparisons stay private and the two throws can use different loaner discs. Changing tees or leaving practice clears the comparison.
+- Throws on the Driving Lane and Wooded Gap automatically follow the disc and return you to the tee when it lands. Sneak or use `/ndg skip` to return early. Use `/ndg camera off` outside a round to disable the range camera for your current login.
 - Practice keeps your inventory and queue position and awards no XP, credits, or scores. Use `/ndg practice leave` to end practice. The queue moves you into the round when it is ready. Set `clubhouse.practice-lanes: false` and restart to disable the two longer lanes.
 
 `/ndg clubhouse` also shows the current daily challenge, your medal shelf, and personal records, with shortcuts to queue, manage your bag, and browse cosmetics.
@@ -452,6 +462,12 @@ When a throw sinks in the basket, the thrower's equipped effect appears above it
 
 ## Disc model resource pack
 
+Set `resource-pack.native-disc-shaders: true` to try the experimental disc materials on vanilla 26.3. Standard and Arcade discs get a satin finish, and their rims light up in flight on Night Golf holes. Custom models with explicit faces use their own textures for both effects. Generated sprite models use a lit silhouette at night. Custom models that inherit untinted geometry from a vanilla parent can provide explicit faces to receive the effects. Other supported resource-pack formats use the regular disc models.
+
+NDG's textured menus use matching panels and tiles across the lobby, shop, bag, Course Library, and admin screens. To add shader accents to menu buttons, set `resource-pack.native-menu-shaders: true` with `resource-pack.menu-textures: true`. The two shader settings can be enabled independently. Restart after a pack setting changes. If you serve the pack over HTTPS, upload the new export. Players accept the usual server pack prompt.
+
+The shaders use Minecraft's core item pipeline and target resource-pack format 97.1. Check the pack, menus, and flight views when changing client versions or combining resource packs.
+
 The plugin builds `plugins/NormalDiscGolf/NormalDiscGolfPack.zip` at startup. With an empty `resource-pack.url`, the built-in server automatically offers a required pack to players who connect from the server machine. In Minecraft, connect to `127.0.0.1` and accept the pack or enable Server Resource Packs for that server entry. The local HTTP port defaults to 8088. Change `resource-pack.port` if that port is in use. Set `resource-pack.local-required: false` to make the local pack optional or `resource-pack.local-auto: false` to disable automatic local delivery. Restart after changing pack settings.
 
 Each disc has its own model, rim profile, and colors. With optional packs, the shop and bag use labeled vanilla icons while the pack is unavailable. **Disc Models** in the shop and `/ndg pack status` show when the pack is offered, downloading, applying, or active. If a download or load fails, click **Disc Models** or run `/ndg pack retry`. Open menus and round hotbar items update after it loads.
@@ -502,7 +518,7 @@ This runs a loopback-only test server under `build/smoke-server`, then stops it 
 
 The rule harness passed on Paper 1.21.8 build 60 with WorldEdit 7.3.19. A vanilla Minecraft Java 1.21.8 client also verified resource-pack loading, disc models, the power meter and release controls, technique switching, return to lie, the fairway flyover and its tee-facing finish, preview skipping, and restoration after quitting. Preview paths have bounded pitch and rounded, distance-paced movement; waiting players stand clear of the active thrower.
 
-The clubhouse network harness in `scripts/multiplayer/clubhouse-flow.cjs` passed on Paper 1.21.8 build 60 with only the NDG jar. Two protocol clients verified the local pack download, clickable shop and Daily signs, a practice basket with a loaner disc while queued, and the handoff into Match Play. The saved clubhouse was reused after restart. In a separate two-hole Daily fixture, a completed score appeared on the physical board while a second client watched.
+The clubhouse network harness in `scripts/multiplayer/clubhouse-flow.cjs` covers local pack delivery, display panel interactions, a practice basket with a loaner disc while queued, and the handoff into Match Play. Its restart check looks for one set of panels at the saved site. The Daily fixture checks the upgrade from signs and verifies that a completed score appears on the display for a second client.
 
 The polish harness in `scripts/multiplayer/polish-flow.cjs` verified guide navigation, aim cancellation, stable sidebar updates, and a complete two-player FFA on a two-hole Desert course. The required-pack harness also checked pack status messages, cache revalidation, and queue access after a successful retry.
 

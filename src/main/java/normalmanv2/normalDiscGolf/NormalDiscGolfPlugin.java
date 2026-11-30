@@ -7,6 +7,7 @@ import normalmanv2.normalDiscGolf.impl.admin.AdminSettings;
 import normalmanv2.normalDiscGolf.impl.admin.BackupTasks;
 import normalmanv2.normalDiscGolf.impl.admin.DataBackups;
 import normalmanv2.normalDiscGolf.impl.admin.DataRestore;
+import normalmanv2.normalDiscGolf.impl.admin.DiagnosticReports;
 import normalmanv2.normalDiscGolf.impl.admin.SetupWizard;
 import normalmanv2.normalDiscGolf.impl.listener.DiscThrowListener;
 import normalmanv2.normalDiscGolf.impl.listener.GoalScoreListener;
@@ -27,11 +28,13 @@ public final class NormalDiscGolfPlugin extends JavaPlugin {
     private DataBackups dataBackups;
     private DataRestore dataRestore;
     private BackupTasks backupTasks;
+    private DiagnosticReports diagnosticReports;
     public AdminSettings adminSettings() { return adminSettings; }
     public SetupWizard setupWizard() { return setupWizard; }
     public DataBackups dataBackups() { return dataBackups; }
     public DataRestore dataRestore() { return dataRestore; }
     public BackupTasks backupTasks() { return backupTasks; }
+    public DiagnosticReports diagnosticReports() { return diagnosticReports; }
     private ThrowMechanicListener throwMechanicListener;
     public boolean released(org.bukkit.event.player.PlayerInteractEvent event) { return throwMechanicListener != null && throwMechanicListener.released(event); }
     public boolean cancelMeter(java.util.UUID id) {
@@ -43,6 +46,7 @@ public final class NormalDiscGolfPlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
+        diagnosticReports = new DiagnosticReports(this);
         if (Bukkit.getBukkitVersion().matches("1\\.19(?:\\.[1-3])?-.*")) {
             getLogger().severe("NormalDiscGolf requires Minecraft 1.19.4 or newer for display entities.");
             Bukkit.getPluginManager().disablePlugin(this);
@@ -107,11 +111,13 @@ public final class NormalDiscGolfPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (diagnosticReports != null) diagnosticReports.close();
         if (this.throwMechanicListener != null) {
             this.throwMechanicListener.cancelAll();
         }
 
         if (manager == null) return;
+        manager.getClubhouse().stop();
         normalmanv2.normalDiscGolf.impl.round.RoundPresentation.cancelAll();
         manager.getPlayerSessionManager().restoreAllOnlinePlayers();
         manager.getRoundHandler().shutdown();

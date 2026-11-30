@@ -40,6 +40,8 @@ public final class PlayGuide extends InventoryGUI {
         info(22, Material.BUNDLE, "Your Bag", "Choose which owned discs you bring into a round.");
         info(24, Material.CLOCK, "Daily Course", "See today's course, standings, and personal best.");
         info(27, Material.ARROW, "Round Picker", "Browse multiplayer modes and open lobbies.");
+        if (NDGManager.getInstance().getClubhouse().available())
+            info(31, Material.SLIME_BALL, "Putting Lesson", "Start or replay the first-round walkthrough.");
         info(35, Material.SPRUCE_SIGN, "Clubhouse", "Find the Pro Shop, practice, and career progress.");
     }
 
@@ -51,6 +53,7 @@ public final class PlayGuide extends InventoryGUI {
             case 22 -> "bag";
             case 24 -> "daily";
             case 27 -> "menu";
+            case 31 -> NDGManager.getInstance().getClubhouse().available() ? "guide lesson" : null;
             case 35 -> "clubhouse";
             default -> null;
         };

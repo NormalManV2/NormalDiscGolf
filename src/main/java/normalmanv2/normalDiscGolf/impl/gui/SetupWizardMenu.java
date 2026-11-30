@@ -26,7 +26,7 @@ public final class SetupWizardMenu extends InventoryGUI {
     private Page page = Page.HOME;
 
     private SetupWizardMenu(NormalDiscGolfPlugin plugin) throws IOException {
-        super(MenuSkin.GUIDE, "NDG Setup Wizard");
+        super(MenuSkin.SETUP);
         this.plugin = plugin;
         wizard = plugin.setupWizard();
         var saved = plugin.adminSettings().read();

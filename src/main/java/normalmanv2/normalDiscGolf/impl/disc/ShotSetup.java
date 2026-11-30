@@ -12,6 +12,8 @@ public record ShotSetup(Angle angle, Stance stance, boolean timing, boolean prev
         private final int bank;
         Angle(int bank) { this.bank = bank; }
         public int bank() { return bank; }
+        // Positive bank lowers the edge on the thrower's right, in the disc's forward frame.
+        int signedBank(boolean forehand) { return forehand ? bank : -bank; }
         public Angle next() { return values()[(ordinal() + 1) % values().length]; }
     }
 

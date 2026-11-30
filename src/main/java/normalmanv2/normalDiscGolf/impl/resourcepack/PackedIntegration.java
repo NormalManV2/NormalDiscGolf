@@ -61,6 +61,8 @@ public final class PackedIntegration implements Listener, AutoCloseable {
     private final String packUrl;
     private final boolean enabled;
     private final boolean menuTextures;
+    private final boolean nativeDiscShaders;
+    private final boolean nativeMenuShaders;
     private final boolean localOnly;
     private final boolean required;
     private volatile PackArchive archive;
@@ -73,6 +75,8 @@ public final class PackedIntegration implements Listener, AutoCloseable {
         var config = plugin.getConfig();
         enabled = config.getBoolean("resource-pack.enabled", true);
         menuTextures = config.getBoolean("resource-pack.menu-textures", true);
+        nativeDiscShaders = legacyModels == null && config.getBoolean("resource-pack.native-disc-shaders", false);
+        nativeMenuShaders = legacyModels == null && menuTextures && config.getBoolean("resource-pack.native-menu-shaders", false);
         boolean serve = config.getBoolean("resource-pack.serve", true);
         int port = config.getInt("resource-pack.port", 8088);
         String configuredUrl = config.getString("resource-pack.url", "").trim();
@@ -151,11 +155,14 @@ public final class PackedIntegration implements Listener, AutoCloseable {
                     ? "{\"pack\":{\"pack_format\":13,\"description\":\"Normal Disc Golf • Parkland\"}}"
                     : """
                     {"pack":{"pack_format":64,"supported_formats":[64,97],
-                    "min_format":[64,0],"max_format":[97,1],"description":"Normal Disc Golf • Parkland"}}
-                    """);
+                    "min_format":[64,0],"max_format":[97,1],"description":"Normal Disc Golf • Parkland"}%s}
+                    """.formatted(nativeDiscShaders || nativeMenuShaders ? NativeDiscShaders.OVERLAY_METADATA : ""));
             DiscPackModels.write(zip, catalog);
             MenuTextures.write(zip);
             if (legacyModels != null) legacyModels.write(zip);
+            if (nativeDiscShaders || nativeMenuShaders) NativeDiscShaders.writeShader(zip, plugin);
+            if (nativeDiscShaders) NativeDiscShaders.writeDiscs(zip, catalog);
+            if (nativeMenuShaders) MenuTextures.writeShaderIcons(zip);
         }
         byte[] data = bytes.toByteArray();
         byte[] hash;
@@ -181,9 +188,25 @@ public final class PackedIntegration implements Listener, AutoCloseable {
     }
     public byte[] getBytes() { return archive.bytes().clone(); }
     LegacyDiscModels legacyModels() { return legacyModels; }
+    boolean nativeDiscShaders() { return nativeDiscShaders; }
     public byte[] getHash() { return archive.hash().clone(); }
     public String getPackUrl() { return packUrl; }
     public boolean isLocalOnly() { return localOnly; }
+
+    public record DiagnosticState(String delivery, boolean required, String sha1, String modelFormat,
+                                  boolean texturedMenus, boolean nativeDiscShaders, boolean nativeMenuShaders,
+                                  Map<Delivery, Integer> clientCounts) {}
+
+    public DiagnosticState diagnosticState(Collection<? extends Player> players) {
+        var counts = new EnumMap<Delivery, Integer>(Delivery.class);
+        for (Player player : players) counts.merge(delivery(player), 1, Integer::sum);
+        String status = !enabled ? "disabled" : packUrl.isBlank() ? "unavailable" : localOnly ? "local-only"
+                : packUrl.regionMatches(true, 0, "https://", 0, 8) ? "remote-https" : "remote-http";
+        return new DiagnosticState(status, enabled && required, HexFormat.of().formatHex(getHash()),
+                legacyModels == null ? "item-model" : "custom-model-data", menuTextures,
+                nativeDiscShaders, nativeMenuShaders, Map.copyOf(counts));
+    }
+
     public Delivery delivery(Player player) {
         if (!enabled) return Delivery.DISABLED;
         if (!eligible(player)) return Delivery.LOCAL_ONLY;

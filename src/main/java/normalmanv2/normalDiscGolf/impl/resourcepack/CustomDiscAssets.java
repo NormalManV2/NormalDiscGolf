@@ -1,6 +1,7 @@
 package normalmanv2.normalDiscGolf.impl.resourcepack;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -117,5 +118,24 @@ public final class CustomDiscAssets {
         PackedIntegration.entry(zip, "assets/ndg/models/item/" + id + ".json", model);
         for (Map.Entry<String, byte[]> texture : textures.entrySet())
             PackedIntegration.entry(zip, "assets/ndg/textures/" + texture.getKey() + ".png", texture.getValue());
+    }
+
+    boolean hasGeometry() {
+        return JsonParser.parseString(model).getAsJsonObject().get("elements") instanceof JsonArray elements
+                && !elements.isEmpty();
+    }
+
+    String shaderModel(boolean night) {
+        JsonObject styled = JsonParser.parseString(model).getAsJsonObject();
+        if (!(styled.get("elements") instanceof JsonArray elements)) return model;
+        for (JsonElement element : elements) {
+            if (!(element instanceof JsonObject part) || !(part.get("faces") instanceof JsonObject faces)) continue;
+            for (var face : faces.entrySet()) {
+                if (!(face.getValue() instanceof JsonObject surface)) continue;
+                boolean side = !face.getKey().equals("up") && !face.getKey().equals("down");
+                surface.addProperty("tintindex", night && side ? 1 : 0);
+            }
+        }
+        return styled.toString();
     }
 }

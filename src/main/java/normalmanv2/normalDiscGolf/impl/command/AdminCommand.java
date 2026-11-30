@@ -19,7 +19,7 @@ import java.util.Locale;
 import java.util.logging.Level;
 
 final class AdminCommand {
-    private static final List<String> ACTIONS = List.of("wizard", "backup", "upgrade", "status", "check", "list", "get", "set", "reset", "apply");
+    private static final List<String> ACTIONS = List.of("wizard", "backup", "upgrade", "diagnostics", "status", "check", "list", "get", "set", "reset", "apply");
 
     private AdminCommand() {}
 
@@ -40,6 +40,10 @@ final class AdminCommand {
                 case "wizard" -> wizard(sender, plugin, args);
                 case "backup" -> AdminBackupCommand.backup(sender, plugin, args);
                 case "upgrade" -> AdminBackupCommand.upgrade(sender, plugin, args);
+                case "diagnostics" -> {
+                    requireCount(args, 2);
+                    plugin.diagnosticReports().export(sender);
+                }
                 case "set" -> {
                     if (args.length < 4) throw new IllegalArgumentException("Use /ndg admin set <setting> <value>. Use reset to remove an override.");
                     boolean changed = settings.stage(args[2], String.join(" ", Arrays.copyOfRange(args, 3, args.length)));
@@ -87,7 +91,7 @@ final class AdminCommand {
                     }
                 }
                 case "status" -> status(sender, plugin, settings);
-                default -> sender.sendMessage(ChatColor.YELLOW + "Use /ndg admin [wizard|backup|upgrade|status|check|list|get|set|reset|apply].");
+                default -> sender.sendMessage(ChatColor.YELLOW + "Use /ndg admin [wizard|backup|upgrade|diagnostics|status|check|list|get|set|reset|apply].");
             }
         } catch (IllegalArgumentException invalid) {
             sender.sendMessage(ChatColor.RED + invalid.getMessage());

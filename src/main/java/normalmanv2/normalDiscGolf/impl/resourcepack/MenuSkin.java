@@ -19,7 +19,15 @@ public enum MenuSkin {
     GUIDE("Disc Golf Guide", 4, 0x98d6de),
     PARTY("§6Party", 3, 0xe2ab86),
     SCORECARD("Round Scorecard", 6, 0x94dac0),
-    SUMMARY("Round Summary", 4, 0xf4c46d);
+    SUMMARY("Round Summary", 4, 0xf4c46d),
+    LIBRARY("Course Library", 6, 0x8fb9e8),
+    COURSE_DETAILS("Course Details", 4, 0x85d4bd),
+    FEATURED("Featured Courses", 6, 0xf2b884),
+    CHALLENGE("Featured Challenge", 6, 0xddafee),
+    SETTINGS("NormalDiscGolf Settings", 6, 0x9db6cf),
+    SETUP("NDG Setup Wizard", 4, 0x99d3df),
+    BACKUPS("NDG Backups", 4, 0xb5c1dc),
+    SHOT_SETUP("Shot Setup", 3, 0x91cef3);
 
     static final char LEFT = '\ue720';
     static final char LABEL = '\ue721';

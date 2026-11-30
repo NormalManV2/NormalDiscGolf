@@ -11,7 +11,7 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 
 public final class AdminBackupsMenu extends InventoryGUI {
-    private AdminBackupsMenu() { super(MenuSkin.GUIDE, "NDG Backups"); }
+    private AdminBackupsMenu() { super(MenuSkin.BACKUPS); }
 
     public static void open(Player player) {
         if (player.hasPermission(AdminSettings.PERMISSION))

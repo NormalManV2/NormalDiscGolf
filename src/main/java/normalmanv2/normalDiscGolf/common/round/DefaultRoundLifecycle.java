@@ -112,7 +112,10 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
             throw new IllegalStateException("World " + this.round.getId() + " does not exist");
         }
 
-        NDGManager.getInstance().getPlayerSessionManager().beginRound(this.round);
+        var manager = NDGManager.getInstance();
+        for (Team team : this.round.getTeams())
+            for (UUID id : team.getTeamMembers()) manager.getClubhouse().leavePractice(id);
+        manager.getPlayerSessionManager().beginRound(this.round);
 
         for (Team team : this.round.getTeams()) {
             this.round.getRoundScoreCardManager().addScoreCard(team, new ScoreCard());
@@ -124,8 +127,6 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
                     missingPlayers.add(playerId);
                     continue;
                 }
-
-                NDGManager.getInstance().getClubhouse().leavePractice(playerId);
 
                 player.setGameMode(org.bukkit.GameMode.ADVENTURE);
                 player.setAllowFlight(false);
@@ -187,7 +188,6 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
             sendRoundMessage(ChatColor.AQUA + course.generationInfo());
         if (round instanceof SetupTestRound)
             sendRoundMessage(ChatColor.AQUA + "Setup test round • One hole • Practice only");
-        var manager = NDGManager.getInstance();
         if (this.round instanceof FeaturedChallengeRound featured) {
             loadLayoutGhosts(featured, manager.getFeaturedChallenge().personalBests(), "Challenge", "/ndg featured challenge ghost");
         } else if (this.round instanceof RoundImpl live && live.getCourse().isLibraryReplay()

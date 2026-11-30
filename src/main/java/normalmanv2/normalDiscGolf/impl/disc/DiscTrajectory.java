@@ -113,7 +113,7 @@ public final class DiscTrajectory {
                                            boolean putting, HoleWind wind) {
         double horizontal = Math.hypot(velocity.getX(), velocity.getZ());
         if (!putting && angle.bank() != 0 && horizontal > .00001) {
-            double bank = angle.bank() * (forehand ? 1 : -1) * .035 * Math.max(0, 1 - tick / 32.0);
+            double bank = angle.signedBank(forehand) * .035 * Math.max(0, 1 - tick / 32.0);
             velocity.add(new Vector(-velocity.getZ() / horizontal * bank, 0, velocity.getX() / horizontal * bank));
         }
         velocity.add(wind.acceleration(tick).multiply(putting ? .15 : 1));

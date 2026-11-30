@@ -115,6 +115,10 @@ backups:
     authorization-file: false
 resource-pack:
   enabled: true
+  # Experimental disc materials and Night Golf edges for vanilla 26.3 clients.
+  native-disc-shaders: false
+  # Experimental shader accents for menu icons on vanilla 26.3 clients. Requires menu-textures.
+  native-menu-shaders: false
   # Use textured NDG menu frames and buttons when the resource pack is loaded.
   menu-textures: true
   # Set to a publicly reachable HTTP(S) address for remote players.

@@ -108,14 +108,14 @@ public final class MenuTextures {
             providers.add("""
                     {"type":"bitmap","file":"ndg:%s","ascent":13,"height":%d,"chars":["%s"]}
                     """.formatted(path, height, skin.glyph()).strip());
-            png(zip, path, panel(skin, height));
+            png(zip, "assets/ndg/", path, panel(skin, height, false));
         }
         for (RoundHudSkin badge : RoundHudSkin.values()) {
             String path = "gui/hud/" + badge.name().toLowerCase(Locale.ROOT) + ".png";
             providers.add("""
                     {"type":"bitmap","file":"ndg:%s","ascent":8,"height":10,"chars":["%s"]}
                     """.formatted(path, badge.glyph()).strip());
-            png(zip, path, hudBadge(switch (badge) {
+            png(zip, "assets/ndg/", path, hudBadge(switch (badge) {
                 case BANNER -> Icon.CLUBHOUSE;
                 case HOLE -> Icon.ROUNDS;
                 case DISTANCE -> Icon.BASKET;
@@ -130,7 +130,7 @@ public final class MenuTextures {
                 "{\"providers\":[" + String.join(",", providers) + "]}");
         for (Icon icon : Icon.values()) {
             String model = icon.key.getKey();
-            png(zip, "item/" + model + ".png", iconTexture(icon));
+            png(zip, "assets/ndg/", "item/" + model + ".png", iconTexture(icon));
             PackedIntegration.entry(zip, "assets/ndg/models/item/" + model + ".json",
                     "{\"parent\":\"minecraft:item/generated\",\"textures\":{\"layer0\":\"ndg:item/" + model + "\"}}");
             PackedIntegration.entry(zip, "assets/ndg/items/" + model + ".json",
@@ -138,31 +138,68 @@ public final class MenuTextures {
         }
     }
 
-    private static BufferedImage panel(MenuSkin skin, int height) {
+    static void writeShaderIcons(ZipOutputStream zip) throws IOException {
+        String root = NativeDiscShaders.ROOT + "assets/ndg/";
+        for (MenuSkin skin : MenuSkin.values()) {
+            int height = 18 + skin.rows() * 18;
+            png(zip, root, "gui/panel/" + skin.id() + ".png", panel(skin, height, true));
+        }
+        for (Icon icon : Icon.values()) {
+            String model = icon.key.getKey();
+            int frames = 12;
+            BufferedImage accent = new BufferedImage(32, 32 * frames, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D art = accent.createGraphics();
+            for (int frame = 0; frame < frames; frame++) {
+                rect(art, icon.color, 7, 26, 18, 2);
+                if (frame < 9) rect(art, blend(icon.color, 0xfff0cb, .7), 7 + frame * 2, 26, 2, 1);
+                art.translate(0, 32);
+            }
+            art.dispose();
+            png(zip, root, "item/" + model + "_accent.png", accent);
+            PackedIntegration.entry(zip, root + "textures/item/" + model + "_accent.png.mcmeta",
+                    "{\"animation\":{\"frametime\":3,\"interpolate\":true}}");
+            PackedIntegration.entry(zip, root + "models/item/" + model + ".json", """
+                    {"parent":"minecraft:item/generated","textures":{"layer0":"ndg:item/%1$s","layer1":"ndg:item/%1$s_accent"}}
+                    """.formatted(model));
+            PackedIntegration.entry(zip, root + "items/" + model + ".json", """
+                    {"model":{"type":"minecraft:model","model":"ndg:item/%s","tints":[
+                      {"type":"minecraft:constant","value":16777215},{"type":"minecraft:constant","value":%d}]}}
+                    """.formatted(model, NativeDiscShaders.MENU_TINT));
+        }
+    }
+
+    private static BufferedImage panel(MenuSkin skin, int height, boolean solidWells) {
         var image = new BufferedImage(WIDTH, height, BufferedImage.TYPE_INT_ARGB);
         Graphics2D art = image.createGraphics();
-        rect(art, 0x172725, 0, 0, WIDTH, height);
-        rect(art, 0x365047, 1, 1, WIDTH - 2, height - 2);
-        rect(art, 0x253631, 4, 17, WIDTH - 8, height - 20);
-        rect(art, 0x172522, 4, 3, WIDTH - 8, 12);
-        rect(art, skin.accent(), 4, 15, WIDTH - 8, 1);
-        rect(art, 0x111d1a, 4, 16, WIDTH - 8, 1);
-        for (int y = 3; y <= 13; y += 2) {
-            int left = 101 + (y * 11) % 15;
-            rect(art, 0x253d36, left, y, WIDTH - left - 5, 1);
+        int accent = skin.accent();
+        rect(art, 0x0b1315, 0, 0, WIDTH, height);
+        rect(art, blend(0x344349, accent, .22), 1, 1, WIDTH - 2, height - 2);
+        rect(art, 0x142024, 2, 2, WIDTH - 4, height - 4);
+        for (int y = 3; y <= 15; y++)
+            rect(art, blend(0x17262a, accent, .34 - y * .012), 3, y, WIDTH - 6, 1);
+        rect(art, accent, 3, 3, 2, 13);
+        rect(art, blend(0x142024, accent, .55), 5, 16, WIDTH - 10, 1);
+        for (int row = 0; row < skin.rows(); row++) {
+            for (int col = 0; col < 9; col++) {
+                int x = 8 + col * 18;
+                int y = 18 + row * 18;
+                int edge = blend(0x29373b, accent, row == skin.rows() - 1 ? .26 : .12);
+                rect(art, edge, x - 1, y, 1, 17);
+                rect(art, edge, x, y + 16, 16, 1);
+                if (solidWells) {
+                    double tone = row == skin.rows() - 1 ? .15 : .055;
+                    rect(art, blend(0x0c151b, accent, tone), x, y, 16, 16);
+                    rect(art, blend(0x122128, accent, tone), x, y + 15, 16, 1);
+                }
+            }
         }
-        for (int offset : new int[]{120, 131, 143}) {
-            art.setColor(new Color(0x436256));
-            art.fillPolygon(new int[]{offset, offset + 6, offset + 12}, new int[]{13, 5, 13}, 3);
-            rect(art, 0x365047, offset + 5, 8, 2, 6);
+        rect(art, accent, WIDTH - 10, 7, 4, 4);
+        // Other clients can use a different title draw order, so their wells expose the vanilla slots.
+        if (!solidWells) {
+            art.setComposite(AlphaComposite.Clear);
+            for (int row = 0; row < skin.rows(); row++) for (int col = 0; col < 9; col++)
+                art.fillRect(8 + col * 18, 18 + row * 18, 16, 16);
         }
-        rect(art, skin.accent(), 158, 7, 11, 2);
-        rect(art, skin.accent(), 156, 9, 11, 1);
-        rect(art, 0x121d1a, 7, height - 2, WIDTH - 14, 1);
-        // Keep the item wells transparent because the title is rendered over the menu.
-        art.setComposite(AlphaComposite.Clear);
-        for (int row = 0; row < skin.rows(); row++) for (int col = 0; col < 9; col++)
-            art.fillRect(8 + col * 18, 18 + row * 18, 16, 16);
         art.dispose();
         return image;
     }
@@ -170,15 +207,27 @@ public final class MenuTextures {
     private static BufferedImage iconTexture(Icon icon) {
         var image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
         Graphics2D art = image.createGraphics();
-        rect(art, 0x0b1a18, 4, 2, 24, 28);
-        rect(art, 0x0b1a18, 2, 4, 28, 24);
-        rect(art, 0x375047, 5, 3, 22, 26);
-        rect(art, 0x375047, 3, 5, 26, 22);
-        rect(art, 0x1c302b, 5, 6, 22, 20);
-        rect(art, icon.color, 7, 27, 18, 1);
-        paintSymbol(art, icon, 9, 8, 2);
+        rect(art, 0x0b1315, 3, 1, 26, 30);
+        rect(art, 0x0b1315, 1, 3, 30, 26);
+        for (int y = 3; y <= 28; y++)
+            rect(art, blend(0x17252b, icon.color, .30 - (y - 3) * .008), 3, y, 26, 1);
+        rect(art, blend(0x17252b, icon.color, .36), 4, 3, 24, 1);
+        paintSymbol(art, icon, 9, 7, 2);
+        iconAccent(art, icon);
         art.dispose();
         return image;
+    }
+
+    private static void iconAccent(Graphics2D art, Icon icon) {
+        rect(art, icon.color, 7, 26, 18, 2);
+        rect(art, 0xfff0cb, 7, 26, 5, 1);
+    }
+
+    private static int blend(int base, int accent, double amount) {
+        int red = (int) (((base >> 16) & 255) * (1 - amount) + ((accent >> 16) & 255) * amount);
+        int green = (int) (((base >> 8) & 255) * (1 - amount) + ((accent >> 8) & 255) * amount);
+        int blue = (int) ((base & 255) * (1 - amount) + (accent & 255) * amount);
+        return red << 16 | green << 8 | blue;
     }
 
     private static BufferedImage hudBadge(Icon icon) {
@@ -204,9 +253,9 @@ public final class MenuTextures {
         art.fillRect(x, y, width, height);
     }
 
-    private static void png(ZipOutputStream zip, String path, BufferedImage image) throws IOException {
+    private static void png(ZipOutputStream zip, String root, String path, BufferedImage image) throws IOException {
         var output = new ByteArrayOutputStream();
         ImageIO.write(image, "png", output);
-        PackedIntegration.entry(zip, "assets/ndg/textures/" + path, output.toByteArray());
+        PackedIntegration.entry(zip, root + "textures/" + path, output.toByteArray());
     }
 }

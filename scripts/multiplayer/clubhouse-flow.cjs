@@ -3,7 +3,6 @@ const { createHash } = require('node:crypto')
 const { once } = require('node:events')
 const fs = require('node:fs')
 const { Vec3 } = require('vec3')
-const { simplify } = require('prismarine-nbt')
 const { basketShot, command, connect, inventory, pause, release, until } = require('./parkland-41.cjs')
 
 const restarted = process.argv.includes('--after-restart')
@@ -52,7 +51,7 @@ async function walkTo(state, x, z) {
   bot.physicsEnabled = true
   bot.setControlState('forward', true)
   try {
-    await until(() => Math.hypot(bot.entity.position.x-x, bot.entity.position.z-z) < .55, 'walk to the clubhouse sign')
+    await until(() => Math.hypot(bot.entity.position.x-x, bot.entity.position.z-z) < .55, 'walk to the clubhouse panel')
   } finally {
     bot.clearControlStates()
     await pause(180)
@@ -60,11 +59,27 @@ async function walkTo(state, x, z) {
   }
 }
 
-async function useSign(state, origin, dx, dy, dz) {
-  await walkTo(state, origin.x+dx+.5, origin.z+1.5)
-  const sign = state.bot.blockAt(origin.offset(dx,dy,dz))
-  assert.equal(sign?.name, 'spruce_sign')
-  await state.bot.activateBlock(sign)
+function displayText(bot, entity) {
+  const slot = bot.registry.entitiesByName.text_display.metadataKeys.indexOf('text')
+  const raw = entity.metadata[slot]
+  return raw == null ? '' : require('prismarine-chat')(bot.registry).fromNotch(raw).toString()
+}
+
+function displaysWith(state, text) {
+  return Object.values(state.bot.entities).filter(entity => entity.name === 'text_display'
+    && displayText(state.bot, entity).includes(text))
+}
+
+async function usePanel(state, origin, dx, dy, dz) {
+  const { bot } = state
+  const at = origin.offset(dx, dy, dz)
+  await walkTo(state, at.x, at.z - 1.7)
+  let target
+  await until(() => (target = bot.nearestEntity(entity => entity.name === 'interaction'
+      && Math.abs(entity.position.x - at.x) < .02 && Math.abs(entity.position.y - at.y) < .02
+      && entity.position.z >= at.z && entity.position.z < at.z + 2)), 'the panel hitbox is visible')
+  await bot.lookAt(at.offset(0, .55, 0), true)
+  bot.useOn(target)
 }
 
 async function putt(state, target) {
@@ -95,23 +110,12 @@ async function putt(state, target) {
 }
 
 async function checkDailyBoard(origin) {
-  const pos = origin.offset(10,1,4)
-  let board = ''
-  const receive = nbt => { board = JSON.stringify(simplify(nbt)?.front_text?.messages) }
-  b.bot._client.on('map_chunk', chunk => {
-    if (chunk.x !== (pos.x >> 4) || chunk.z !== (pos.z >> 4)) return
-    const sign = chunk.blockEntities.find(entity => entity.x === (pos.x & 15)
-      && entity.y === pos.y && entity.z === (pos.z & 15))
-    if (sign) receive(sign.nbtData)
-  })
-  b.bot._client.on('tile_entity_data', update => {
-    const {x,y,z} = update.location
-    if (x === pos.x && y === pos.y && z === pos.z) receive(update.nbtData)
-  })
-
   await command(b, 'clubhouse visit', /^Parkland Clubhouse/)
-  await useSign(b,origin,8,2,3)
-  await until(() => board?.includes('No scores yet'), 'observer sees the empty physical board')
+  await usePanel(b, origin, 8.5, 2.06, 3.20)
+  await until(() => displaysWith(b, 'No scores yet').length === 1, 'observer sees one empty physical board')
+  for (const [x, y, z] of [[-8,2,3], [8,2,3], [10,1,4], [0,2,5], [2,1,8], [2,1,12], [2,1,16]]) {
+    assert.equal(b.bot.blockAt(origin.offset(x,y,z))?.name, 'air', 'the old physical sign was removed')
+  }
   const start = a.messages.length
   await command(a, 'daily play', /queued for Daily Course/)
   for (const hole of [1,2]) {
@@ -128,7 +132,7 @@ async function checkDailyBoard(origin) {
     await until(() => a.messages.slice(start).some(line=>line.startsWith(a.name+' completed hole '+hole+'!')), 'Daily basket counted')
   }
   await until(() => a.messages.slice(start).includes('Round complete!'), 'Daily round completes')
-  await until(() => board?.includes('1 Pavilion 2'), 'observer sees the physical board update with the real posted score')
+  await until(() => displaysWith(b, '1. PavilionA  2').length === 1, 'observer sees the physical board update with the real posted score')
   console.log('PASS: a completed two-hole Daily posted a new result to a second player watching the physical clubhouse board.')
 }
 
@@ -145,9 +149,11 @@ async function main() {
     assert.deepEqual(origin.toArray(), previous.origin)
     await command(a, 'clubhouse visit', /^Parkland Clubhouse/)
     await until(() => a.bot.entity.position.distanceTo(origin.offset(.5,1,1.5)) < 1, 'persistent clubhouse entrance')
-    const rack = await menu(a, () => useSign(a,origin,-8,2,3), 4, 'clock')
+    const rack = await menu(a, () => usePanel(a,origin,-7.5,2.06,3.20), 4, 'clock')
     assert.deepEqual(rack.slots.slice(5,8).map(item => item?.name), ['slime_ball','heart_of_the_sea','fire_charge'])
-    console.log('PASS: one clubhouse site, active counters, and the same default pack after restarting Paper.')
+    assert.equal(displaysWith(a, 'PARKLAND CLUBHOUSE').length, 1)
+    assert.equal(displaysWith(a, 'PRO SHOP').length, 1)
+    console.log('PASS: one set of clubhouse panels and working counters at the original site after restarting Paper.')
     return
   }
 
@@ -159,11 +165,19 @@ async function main() {
   await a.bot.clickWindow(37,0,0)
   await until(() => a.bot.entity.position.distanceTo(origin.offset(.5,1,1.5)) < 1, 'clubhouse opens and teleports to its entrance')
   await command(b, 'clubhouse visit', /^Parkland Clubhouse/)
+  for (const title of ['PARKLAND CLUBHOUSE', 'PRO SHOP', 'DAILY LEADERBOARD', 'PRACTICE', 'COURSE LIBRARY', 'PLAY A ROUND']) {
+    await until(() => displaysWith(b, title).length === 1, 'one visible ' + title + ' signboard')
+  }
+  const library = await menu(b, () => usePanel(b, origin, 4.25, 2.06, 5.20), 4, 'map')
+  b.bot.closeWindow(library)
+  await walkTo(b, origin.x + .5, origin.z + 1.5)
+  b.bot.closeWindow(await menu(b, () => usePanel(b, origin, -3.25, 2.06, 5.20), 4, 'spruce_sign'))
+  await walkTo(b, origin.x + .5, origin.z + 1.5)
 
   const initial = new Map(players.map(state => [state, inventory(state.bot)]))
   await command(a, 'queue match', /queued for Match Play/)
   await command(a, 'status', /You are queued for Match Play|Your round is preparing/)
-  const rack = await menu(a, () => useSign(a,origin,-8,2,3), 4, 'clock')
+  const rack = await menu(a, () => usePanel(a,origin,-7.5,2.06,3.20), 4, 'clock')
   assert.deepEqual(rack.slots.slice(5,8).map(item => item?.name), ['slime_ball','heart_of_the_sea','fire_charge'])
   assert.match(JSON.stringify(rack.slots[4].components), /Next restock/)
   await a.bot.clickWindow(5,0,0)
@@ -177,10 +191,10 @@ async function main() {
   assert.equal(a.bot.game.gameMode, a.original.mode)
 
   const beforeBoard = b.messages.length
-  await useSign(b,origin,8,2,3)
-  await until(() => b.messages.slice(beforeBoard).some(line=>line.startsWith('Daily leaderboard (')), 'Daily sign opens the live leaderboard')
+  await usePanel(b,origin,8.5,2.06,3.20)
+  await until(() => b.messages.slice(beforeBoard).some(line=>line.startsWith('Daily leaderboard (')), 'Daily panel opens the live leaderboard')
   await walkTo(b,origin.x+.5,origin.z+1.5)
-  const practice = await menu(b, () => useSign(b,origin,0,2,5), 4, 'target')
+  const practice = await menu(b, () => usePanel(b,origin,.5,2.06,5.20), 4, 'target')
   assert.ok(practice.slots[10], 'the putting green has a playable catalog')
   b.bot.closeWindow(practice)
 
@@ -195,7 +209,7 @@ async function main() {
   for (const state of players) assert.deepEqual(inventory(state.bot), initial.get(state))
 
   fs.writeFileSync(report, JSON.stringify({origin:origin.toArray()}))
-  console.log('PASS: one-jar startup, local pack, clickable rotating shop and Daily board, loaner basket, unchanged queue, and clean round handoff.')
+  console.log('PASS: one-jar startup, local pack, clickable clubhouse panels, loaner basket, unchanged queue, and clean round handoff.')
 }
 
 main().catch(error => { console.error(error.stack); process.exitCode = 1 }).finally(() => {

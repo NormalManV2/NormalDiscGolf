@@ -101,6 +101,7 @@ public class PlayerDataManager {
         current.setDiscBag(loaded.getDiscBag());
         current.setUnavailableDiscIds(loaded.getUnavailableDiscIds());
         current.setClubhouse(loaded.getClubhouse());
+        current.setPuttingLessonDismissed(loaded.isPuttingLessonDismissed());
         current.setDecalLocker(loaded.getDecalLocker());
         current.setCompetitionRewards(loaded.getCompetitionRewards());
     }

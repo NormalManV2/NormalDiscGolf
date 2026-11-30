@@ -1,16 +1,16 @@
 package normalmanv2.normalDiscGolf.impl.clubhouse;
 
-import normalmanv2.normalDiscGolf.impl.util.BukkitCompatibility;
+import org.bukkit.ChatColor;
 import org.bukkit.HeightMap;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
-import org.bukkit.block.Sign;
-import org.bukkit.block.data.Rotatable;
 import org.bukkit.block.data.type.Leaves;
 import org.bukkit.util.BoundingBox;
+
+import static normalmanv2.normalDiscGolf.impl.clubhouse.ClubhouseDisplays.Station.PRACTICE;
+import static normalmanv2.normalDiscGolf.impl.clubhouse.ClubhouseDisplays.Style.GREEN;
 
 record PracticeLaneSite(PracticeTee lane, World world, int x, int y, int z) {
     private static final int TEE_Z = 4;
@@ -73,15 +73,25 @@ record PracticeLaneSite(PracticeTee lane, World world, int x, int y, int z) {
         place(0, 2, target, Material.CHAIN);
         place(0, 3, target, Material.YELLOW_CONCRETE);
         for (int dx : new int[]{-1, 1}) place(dx, 3, target, Material.YELLOW_STAINED_GLASS);
-        sign(2, TEE_Z, wooded() ? "Wooded Gap" : "Driving Lane", lane.distance() + " blocks",
-                "Right-click", "to aim again");
         if (wooded()) {
             for (int[] tree : new int[][]{{-6, 9}, {6, 11}, {-3, 18}, {3, 18}, {-7, 27}, {7, 33}, {-5, 39}})
                 tree(tree[0], tree[1]);
             for (int dx = -2; dx <= 2; dx++) leaf(dx, 5, 18);
-        } else {
-            for (int distance : new int[]{24, 48, 72})
-                sign(8, TEE_Z + distance, distance + " blocks", "", "", "");
+        }
+    }
+
+    void addDisplays(ClubhouseDisplays displays) {
+        ClubhouseDisplays.removeLegacySign(block(2, 1, TEE_Z), lane.label());
+        displays.add(new ClubhouseDisplays.Panel(at(2.65, 1.33, TEE_Z + .25), 2.45f, 1.04f, 1.12f, .76f, GREEN,
+                lane.label(), ChatColor.WHITE + "" + lane.distance() + " blocks\n" + ChatColor.GREEN + "Right-click to aim",
+                PRACTICE, lane));
+        if (wooded()) return;
+        for (int distance : new int[]{24, 48, 72}) {
+            int dz = TEE_Z + distance;
+            String label = distance + " blocks";
+            ClubhouseDisplays.removeLegacySign(block(8, 1, dz), label);
+            displays.add(new ClubhouseDisplays.Panel(at(8.5, 1.22, dz + .25), 1.6f, .42f, .92f, 1, GREEN,
+                    label, "", null, null));
         }
     }
 
@@ -102,28 +112,9 @@ record PracticeLaneSite(PracticeTee lane, World world, int x, int y, int z) {
         block.setBlockData(leaves, false);
     }
 
-    private void sign(int dx, int dz, String... lines) {
-        Block block = block(dx, 1, dz);
-        if (!block.isEmpty()) return;
-        block.setType(Material.SPRUCE_SIGN, false);
-        var rotation = (Rotatable) block.getBlockData();
-        rotation.setRotation(BlockFace.NORTH);
-        block.setBlockData(rotation, false);
-        if (block.getState() instanceof Sign sign) {
-            for (int i = 0; i < lines.length; i++) sign.setLine(i, lines[i]);
-            BukkitCompatibility.setWaxed(sign, true);
-            sign.update(false, false);
-        }
-    }
-
     boolean owns(Block block) {
         return block.getWorld().equals(world) && Math.abs(block.getX() - x) <= width()
                 && block.getY() >= y && block.getY() <= y + 8 && block.getZ() >= z && block.getZ() <= z + length();
-    }
-
-    boolean isTeeSign(Block block) {
-        return block.getWorld().equals(world) && block.getType() == Material.SPRUCE_SIGN
-                && block.getX() == x + 2 && block.getY() == y + 1 && block.getZ() == z + TEE_Z;
     }
 
     private void place(int dx, int dy, int dz, Material material) {
@@ -132,4 +123,5 @@ record PracticeLaneSite(PracticeTee lane, World world, int x, int y, int z) {
     }
 
     private Block block(int dx, int dy, int dz) { return world.getBlockAt(x + dx, y + dy, z + dz); }
+    private Location at(double dx, double dy, double dz) { return new Location(world, x + dx, y + dy, z + dz); }
 }

@@ -9,25 +9,20 @@ import normalmanv2.normalDiscGolf.impl.player.score.ScoreCard;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Color;
-import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
-import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
-import org.bukkit.util.Vector;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Level;
@@ -39,10 +34,7 @@ public final class RoundSpectating {
     private final RoundImpl round;
     private final Set<UUID> following = new HashSet<>();
     private final Set<UUID> replayOptOut = new HashSet<>();
-    private final Map<UUID, Viewer> viewers = new HashMap<>();
-    private ArmorStand anchor;
-    private Location discPosition;
-    private Vector heading;
+    private final DiscFollowCamera camera;
     private ItemStack liveItem;
     private List<Location> liveFrames;
     private boolean live;
@@ -50,22 +42,22 @@ public final class RoundSpectating {
     private BukkitTask replayTask;
 
     record Clip(ItemStack item, List<Location> frames, boolean putt) {}
-    private record Viewer(Player player, Location origin, GameMode mode, boolean allowFlight, boolean flying) {}
-
-    RoundSpectating(RoundImpl round) { this.round = round; }
+    RoundSpectating(RoundImpl round) {
+        this.round = round;
+        this.camera = new DiscFollowCamera(id -> NDGManager.getInstance().getPlayerSessionManager()
+                .getRoundId(id).filter(round.getId()::equals).isPresent());
+    }
 
     private NormalDiscGolfPlugin plugin() { return NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class); }
     public boolean cameraAvailable() { return plugin().getConfig().getBoolean("spectating.disc-camera", true); }
     public boolean replaysAvailable() { return plugin().getConfig().getBoolean("spectating.replays", true); }
     public boolean follows(UUID id) { return following.contains(id); }
     public boolean watchesReplays(UUID id) { return !replayOptOut.contains(id); }
-    public boolean viewing(UUID id) { return viewers.containsKey(id); }
+    public boolean viewing(UUID id) { return camera.viewing(id); }
     public boolean replaying() { return replayTask != null; }
 
     public boolean permitsSpectatorTeleport(UUID id, Location to) {
-        if (!viewing(id)) return true;
-        return anchor != null && to != null && anchor.getWorld().equals(to.getWorld())
-                && to.distanceSquared(anchor.getLocation()) < .25;
+        return camera.permitsSpectatorTeleport(id, to);
     }
 
     public void follow(Player player, boolean enabled) {
@@ -89,8 +81,8 @@ public final class RoundSpectating {
 
     public void beginFlight(Player thrower, ItemDisplay disc) {
         live = true;
-        discPosition = disc.getLocation();
-        heading = horizontal(thrower.getLocation().getDirection());
+        Location discPosition = disc.getLocation();
+        camera.start(discPosition, thrower.getLocation().getDirection(), false);
         if (replaysAvailable()) liveItem = disc.getItemStack().clone();
         if (liveItem != null || round.play().ghosts() != null) {
             liveFrames = new ArrayList<>();
@@ -110,7 +102,7 @@ public final class RoundSpectating {
             if (liveFrames.size() < MAX_FRAMES) liveFrames.add(position.clone());
             else liveFrames = null;
         }
-        move(position);
+        camera.move(position);
     }
 
     List<Location> recordedFrames() { return liveFrames == null ? List.of() : liveFrames; }
@@ -124,7 +116,7 @@ public final class RoundSpectating {
 
     public void abortFlight() {
         if (!live) return;
-        closeViewers();
+        camera.close();
         live = false;
         liveItem = null;
         liveFrames = null;
@@ -137,8 +129,8 @@ public final class RoundSpectating {
         if (!basket.ace() && (!clip.putt() || basket.distance() < minimum)) return false;
         String highlight = basket.ace() ? "Ace!" : "Long putt (" + Math.round(basket.distance()) + " blocks)";
         List<Location> frames = clip.frames();
-        discPosition = frames.get(0);
-        heading = horizontal(frames.get(1).toVector().subtract(discPosition.toVector()));
+        Location discPosition = frames.get(0);
+        camera.start(discPosition, frames.get(1).toVector().subtract(discPosition.toVector()), true);
         for (var team : round.getTeams()) for (UUID id : team.getTeamMembers()) {
             Player player = Bukkit.getPlayer(id);
             if (player != null && watchesReplays(id) && attach(player)) {
@@ -146,7 +138,7 @@ public final class RoundSpectating {
                 player.sendTitle(ChatColor.AQUA + "Instant replay", scorer.getName() + " - " + highlight, 3, 32, 8);
             }
         }
-        if (viewers.isEmpty()) return false;
+        if (!camera.hasViewers()) return false;
         replayDisc = BukkitCompatibility.spawn(discPosition, ItemDisplay.class, display -> {
             display.setItemStack(clip.item());
             display.setBillboard(Display.Billboard.CENTER);
@@ -163,14 +155,15 @@ public final class RoundSpectating {
             @Override public void run() {
                 if (round.isOver()) { dispose(); return; }
                 try {
-                    move(frameAt(frames, Math.min(++elapsed, duration) / (double) duration));
-                    if (!viewers.isEmpty() && elapsed < duration + END_HOLD_TICKS) {
+                    Location position = frameAt(frames, Math.min(++elapsed, duration) / (double) duration);
+                    camera.move(position);
+                    if (camera.hasViewers() && elapsed < duration + END_HOLD_TICKS) {
                         if (elapsed <= duration) {
-                            replayDisc.teleport(discPosition);
-                            discPosition.getWorld().spawnParticle(Particle.END_ROD, discPosition, 1, 0, 0, 0, 0);
+                            replayDisc.teleport(position);
+                            position.getWorld().spawnParticle(Particle.END_ROD, position, 1, 0, 0, 0, 0);
                         }
                         if (elapsed == duration)
-                            discPosition.getWorld().playSound(discPosition, Sound.BLOCK_CHAIN_HIT, .8f, 1.35f);
+                            position.getWorld().playSound(position, Sound.BLOCK_CHAIN_HIT, .8f, 1.35f);
                         return;
                     }
                 } catch (RuntimeException failure) {
@@ -192,86 +185,12 @@ public final class RoundSpectating {
     }
 
     private boolean attach(Player player) {
-        if (player.getWorld() != discPosition.getWorld() || player.getGameMode() != GameMode.ADVENTURE
-                || viewers.containsKey(player.getUniqueId())) return false;
-        if (anchor == null) {
-            Location camera = cameraPosition(discPosition);
-            anchor = BukkitCompatibility.spawn(camera, ArmorStand.class, stand -> {
-                stand.setMarker(true);
-                stand.setVisible(false);
-                stand.setGravity(false);
-                stand.setInvulnerable(true);
-                stand.setPersistent(false);
-            });
-        }
-        viewers.put(player.getUniqueId(), new Viewer(player, player.getLocation(), player.getGameMode(),
-                player.getAllowFlight(), player.isFlying()));
-        player.setGameMode(GameMode.SPECTATOR);
-        if (player.getGameMode() != GameMode.SPECTATOR || !player.teleport(anchor.getLocation())) {
-            skip(player.getUniqueId());
-            return false;
-        }
-        player.setSpectatorTarget(anchor);
+        if (player.getGameMode() != GameMode.ADVENTURE || !camera.attach(player)) return false;
         if (live) player.sendMessage(ChatColor.GRAY + "Disc camera attached. Sneak or use /ndg skip to exit.");
         return true;
     }
 
-    private void move(Location position) {
-        Vector movement = position.toVector().subtract(discPosition.toVector()).setY(0);
-        if (movement.lengthSquared() > .008) {
-            Vector next = heading.clone().multiply(.7).add(movement.normalize().multiply(.3));
-            if (next.lengthSquared() > .001) heading = next.normalize();
-        }
-        discPosition = position;
-        for (Viewer viewer : List.copyOf(viewers.values())) {
-            Player player = viewer.player();
-            if (!player.isOnline() || player.getGameMode() != GameMode.SPECTATOR
-                    || player.getWorld() != position.getWorld() || !anchor.equals(player.getSpectatorTarget()))
-                skip(player.getUniqueId());
-        }
-        if (anchor != null) anchor.teleport(cameraPosition(position));
-    }
-
-    private Location cameraPosition(Location target) {
-        Location look = target.clone().add(0, .12, 0);
-        Vector trailing = heading.clone().multiply(-3.4).setY(1.55);
-        double length = trailing.length();
-        Vector direction = trailing.clone().normalize();
-        var obstruction = look.getWorld().rayTraceBlocks(look, direction, length, FluidCollisionMode.NEVER, true);
-        if (obstruction != null) {
-            double clearance = obstruction.getHitPosition().distance(look.toVector()) - .22;
-            if (clearance < .24)
-                return anchor != null ? anchor.getLocation().setDirection(look.toVector().subtract(anchor.getLocation().toVector()))
-                        : look.clone().setDirection(heading);
-            trailing = direction.multiply(clearance);
-        }
-        return look.add(trailing).setDirection(trailing.multiply(-1));
-    }
-
-    private static Vector horizontal(Vector direction) {
-        direction.setY(0);
-        return direction.lengthSquared() > .001 ? direction.normalize() : new Vector(0, 0, 1);
-    }
-
-    public void skip(UUID id) {
-        Viewer viewer = viewers.remove(id);
-        if (viewer == null) return;
-        Player player = viewer.player();
-        boolean inSession = player.getWorld().equals(viewer.origin().getWorld())
-                || NDGManager.getInstance().getPlayerSessionManager().getRoundId(id).filter(round.getId()::equals).isPresent();
-        if (player.getGameMode() == GameMode.SPECTATOR && inSession) {
-            player.setSpectatorTarget(null);
-            player.setGameMode(viewer.mode());
-            player.setAllowFlight(viewer.allowFlight());
-            player.setFlying(viewer.allowFlight() && viewer.flying());
-            player.teleport(viewer.origin());
-            if (!live) player.resetTitle();
-        }
-        if (viewers.isEmpty() && anchor != null) {
-            anchor.remove();
-            anchor = null;
-        }
-    }
+    public void skip(UUID id) { camera.skip(id); }
 
     void removePlayer(UUID id) {
         skip(id);
@@ -279,14 +198,10 @@ public final class RoundSpectating {
         replayOptOut.remove(id);
     }
 
-    private void closeViewers() {
-        for (UUID id : List.copyOf(viewers.keySet())) skip(id);
-    }
-
     private void stopReplay() {
         if (replayTask != null) replayTask.cancel();
         replayTask = null;
-        closeViewers();
+        camera.close();
         if (replayDisc != null) replayDisc.remove();
         replayDisc = null;
     }

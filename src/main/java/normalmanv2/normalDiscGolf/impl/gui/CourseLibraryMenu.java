@@ -28,7 +28,7 @@ public final class CourseLibraryMenu extends InventoryGUI {
     private int page;
 
     private CourseLibraryMenu(List<CourseLibraryEntry> courses) {
-        super(MenuSkin.LOBBIES, "Course Library");
+        super(MenuSkin.LIBRARY);
         this.courses = courses.stream().sorted(Comparator.comparing(CourseLibraryEntry::favorite).reversed()
                 .thenComparing(CourseLibraryEntry::displayName, String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(entry -> entry.course().id())).toList();

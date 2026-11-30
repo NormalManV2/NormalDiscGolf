@@ -23,7 +23,7 @@ public final class FeaturedChallengeArchiveMenu extends InventoryGUI {
     private int page;
 
     private FeaturedChallengeArchiveMenu(FeaturedChallenge challenges, List<LocalDate> weeks) {
-        super(MenuSkin.SCORECARD, "Featured Challenge Archive");
+        super(MenuSkin.CHALLENGE, "Featured Challenge Archive");
         this.challenges = challenges;
         this.weeks = weeks;
     }

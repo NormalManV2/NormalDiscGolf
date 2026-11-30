@@ -4,7 +4,8 @@ const { readFileSync, writeFileSync } = require('node:fs')
 const { Vec3 } = require('vec3')
 const { basketShot, command, connect, inventory, pause, shortShot, until } = require('./parkland-41.cjs')
 
-const players = ['Lane_A', 'Lane_B'].map(connect)
+const shopRange = process.argv.includes('--shop-range')
+const players = (shopRange ? ['Range_A', 'Range_B'] : ['Lane_A', 'Lane_B']).map(connect)
 const [a, b] = players
 const queued = /You are queued for Match Play|Your round is preparing/
 const queuedDoubles = /You are queued for Best Shot Doubles|Your round is preparing/
@@ -12,6 +13,8 @@ const colors = [0x62ddec, 0xffbe55]
 const report = 'practice-lanes-test.json'
 for (const state of players) {
   state.traces = new Map(colors.map(color => [color, []]))
+  state.cameraTargets = []
+  state.bot._client.on('camera', packet => state.cameraTargets.push(packet.cameraId))
   state.bot._client.on('world_particles', packet => {
     if (packet.particle.type !== 'dust') return
     const points = state.traces.get(packet.particle.data.color & 0xffffff)
@@ -55,10 +58,15 @@ async function startTrial(state, tee, disc, blocks, fromMenu = false) {
   await until(() => !state.bot.currentWindow, 'the menu closes for play')
 }
 
-async function resolve(state, shot, prefix = 'Throw Power:') {
+async function resolve(state, shot, prefix = 'Throw Power:', follow = prefix !== 'Putt Power:') {
   const { bot } = state
   await bot.lookAt(shot.aim, true)
   const mark = state.messages.length
+  const tee = bot.entity.position.clone()
+  const mode = bot.game.gameMode
+  const cameraMark = state.cameraTargets.length
+  const other = state === a ? b : a
+  const otherCameraMark = other.cameraTargets.length
   let locked = false, released = false
   const meter = bar => {
     const title = String(bar.title)
@@ -83,6 +91,12 @@ async function resolve(state, shot, prefix = 'Throw Power:') {
   const messages = state.messages.slice(mark)
   assert.ok(messages.includes('Practice disc released.'))
   assert.ok(!messages.some(line => /^(Skill XP|Round reward):/.test(line)))
+  const cameraTargets = state.cameraTargets.slice(cameraMark)
+  assert.equal(cameraTargets.some(id => id !== bot.entity.id), follow, 'only enabled range throws follow the disc')
+  assert.equal(other.cameraTargets.length, otherCameraMark, 'the other player stays in their own view')
+  if (follow) assert.equal(cameraTargets.at(-1), bot.entity.id, 'the camera returns to the thrower')
+  await until(() => bot.game.gameMode === mode && bot.entity.position.distanceTo(tee) < .05,
+    'practice restores the mode and tee position')
   return messages.find(line => line.startsWith('Throw result • '))
 }
 
@@ -105,10 +119,82 @@ const teeAt = lane => new Vec3(...lane).offset(.5, 1, 4.5)
 const onTee = (state, tee) => state.bot.entity.position.distanceTo(tee) < .05
 const aim = (state, power, pitch, x, z) => shortShot(state.bot, power, pitch, state.bot.entity.position.offset(x, 0, z))
 
+async function checkShopRange(drive, gap) {
+  const bot = a.bot
+  await command(a, 'queue match', /queued for Match Play/)
+  const shop = await open(a, () => command(a, 'shop'))
+  await until(() => shop.slots[29]?.name === 'fire_charge', 'the Tailwind offer appears')
+  const originalBalance = JSON.stringify(shop.slots[49]?.components)
+  await bot.clickWindow(29, 0, 0)
+  await until(() => shop.slots[34]?.name === 'compass', 'Try on the Range appears on the listing')
+  const range = await open(a, () => bot.clickWindow(34, 0, 0))
+  await until(() => range.slots[22]?.name === 'fire_charge' && range.slots[24]?.name === 'spruce_sapling', 'the offer and both lanes appear')
+  assert.match(JSON.stringify(range.title), /Try on the Range/)
+  assert.equal(range.slots[49]?.name, 'gray_dye')
+  await bot.clickWindow(22, 0, 0)
+  await until(() => a.messages.includes('Trying Tailwind from 96 blocks.') && onTee(a, drive), 'the shop loaner starts from the driving tee')
+  await resolve(a, aim(a, 55, .10, 0, 12))
+  await command(a, 'practice compare', /Throw both the shop disc and a different disc/)
+
+  const preparedHeading = bot.entity.yaw
+  const switcher = await open(a, () => command(a, 'practice'))
+  await until(() => switcher.slots[38]?.name === 'fire_charge', 'the packed starter driver appears')
+  await bot.clickWindow(38, 0, 0)
+  await until(() => a.messages.includes('Trying Starter Driver from 96 blocks.') && onTee(a, drive), 'the bag disc uses the identical tee')
+  assert.ok(Math.cos(bot.entity.yaw - preparedHeading) > .9998, 'switching at the same tee keeps the aim')
+  await resolve(a, aim(a, 55, .10, 0, 12))
+  await command(a, 'practice repeat', /Practice meter started for Starter Driver/)
+  await command(a, 'camera off', /Disc camera: off for practice range throws/)
+  await resolve(a, aim(a, 45, .07, 0, 12), 'Throw Power:', false)
+  await command(a, 'camera on', /Disc camera: on for practice range throws/)
+
+  await startTrial(b, 'drive', 28, 96)
+  await command(b, 'shot cancel', /Aim cancelled/)
+  const comparison = await open(a, () => command(a, 'practice'))
+  await until(() => comparison.slots[49]?.name === 'spyglass', 'the pair survives repeating the bag shot')
+  const start = a.messages.length
+  await bot.clickWindow(49, 0, 0)
+  await until(() => colors.every(color => a.traces.get(color).length >= 4), 'the two private paths are drawn')
+  assert.ok(colors.every(color => b.traces.get(color).length === 0), 'the other player at the range does not see the paths')
+  assert.ok(a.messages.slice(start).some(line => /^Shop path · Tailwind · .* · (basket|[\d.]+ blocks from the basket)$/.test(line)))
+  assert.ok(a.messages.slice(start).some(line => /^Bag path · Starter Driver · .* · (basket|[\d.]+ blocks from the basket)$/.test(line)))
+
+  await open(a, () => command(a, 'practice'))
+  const listing = await open(a, () => bot.clickWindow(45, 0, 0))
+  await until(() => listing.slots[34]?.name === 'compass' && listing.slots[22]?.name === 'fire_charge', 'returns directly to the same offer')
+  assert.match(JSON.stringify(listing.slots[22].components), /Tailwind/)
+  assert.equal(JSON.stringify(listing.slots[49]?.components), originalBalance)
+  const resumed = await open(a, () => bot.clickWindow(34, 0, 0))
+  await until(() => resumed.slots[49]?.name === 'spyglass', 'returning from the offer restores the comparison')
+  await bot.clickWindow(24, 0, 0)
+  await until(() => resumed.slots[49]?.name === 'gray_dye', 'the Gap has its own comparison')
+  await bot.clickWindow(22, 0, 0)
+  await until(() => a.messages.includes('Trying Tailwind from 44 blocks.') && onTee(a, gap), 'the same loaner starts from the Wooded Gap')
+  await resolve(a, aim(a, 55, 0, 0, 14))
+  await command(a, 'practice compare', /Throw both the shop disc and a different disc/)
+  await command(a, 'shop pack tailwind', /Unlock Tailwind first/)
+  await command(a, 'status', queued)
+  assert.deepEqual(inventory(bot), a.original.items)
+
+  await command(a, 'practice repeat', /Practice meter started for Tailwind/)
+  await command(b, 'queue match', /queued for Match Play/)
+  await until(() => players.every(state => state.messages.some(line => line.startsWith('Match Play:'))
+    && state.bot.game.gameMode === 'adventure'), 'the queue starts Match Play during a range trial', 120000)
+  await command(a, 'practice leave', /Choose a trial disc/)
+  assert.ok(!JSON.stringify(bot.inventory.items().map(item => item.components)).includes('Tailwind'), 'the loaner never enters the round kit')
+  await command(b, 'quit', /forfeited/)
+  await until(() => players.every(state => state.bot.game.gameMode === state.original.mode), 'both players return from the match')
+  console.log('PASS: shop loaner and bag disc shared a tee, comparison survived retries, exact offer reopened, changing lanes reset the pair, and the queue started without the loaner.')
+}
+
 async function main() {
   await until(() => players.every(state => state.spawned), 'both 1.21.8 players connect', 45000)
   const site = readSite()
   const drive = teeAt(site.drive), gap = teeAt(site.gap)
+  if (shopRange) {
+    await checkShopRange(drive, gap)
+    return
+  }
   if (process.argv.includes('--after-restart')) {
     assert.deepEqual(site, JSON.parse(readFileSync(report, 'utf8')))
     await startTrial(a, 'gap', 19, 44)

@@ -49,7 +49,7 @@ public final class AdminSettingsMenu extends InventoryGUI {
     private int page;
 
     private AdminSettingsMenu(AdminSettings settings, YamlConfiguration saved) {
-        super(MenuSkin.LOBBIES, "NormalDiscGolf Settings");
+        super(MenuSkin.SETTINGS);
         this.settings = settings;
         this.saved = saved;
     }
@@ -68,6 +68,7 @@ public final class AdminSettingsMenu extends InventoryGUI {
         boolean right = event.getClick() == ClickType.RIGHT;
         if (left && slot == 31 && category == null) run(player, "wizard");
         else if (left && slot == 33 && category == null) run(player, "backup");
+        else if (left && slot == 35 && category == null) run(player, "diagnostics");
         else if (left && slot == 47) run(player, "check");
         else if (left && slot == 49) run(player, "apply");
         else if (left && slot == 51) run(player, "status");
@@ -126,6 +127,8 @@ public final class AdminSettingsMenu extends InventoryGUI {
                     ChatColor.GRAY + "Course defaults, HTTPS pack verification, and a test round"));
             menu.setItem(33, ShopItems.icon(Material.CHEST, ChatColor.GOLD + "Backups and Upgrade Checks",
                     ChatColor.GRAY + "Back up NDG data, preview a restore, and check saved layouts"));
+            menu.setItem(35, ShopItems.icon(Material.PAPER, ChatColor.AQUA + "Export Diagnostics",
+                    ChatColor.GRAY + "Save version, course, pack, and recent error details"));
         } else {
             menu.setItem(4, ShopItems.icon(category.icon, ChatColor.GOLD + category.title,
                     ChatColor.GRAY + "Page " + (page + 1) + "/" + pages()));

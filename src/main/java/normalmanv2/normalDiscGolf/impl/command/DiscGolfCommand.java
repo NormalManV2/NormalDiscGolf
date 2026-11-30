@@ -118,7 +118,7 @@ public class DiscGolfCommand extends AbstractCommand {
                 else CourseLibraryCommand.execute(player, args, RoundQueueManager.QueueResult::message);
             }
             case "practice" -> practice(player, args);
-            case "guide" -> PlayGuide.open(player);
+            case "guide" -> guide(player, args);
             case "course" -> CourseCommand.execute(player, args, RoundQueueManager.QueueResult::message);
             case "daily" -> {
                 if (args.length == 2 && args[1].equalsIgnoreCase("play")) this.queuePlayer(player, new String[]{"queue", "daily"});
@@ -138,6 +138,7 @@ public class DiscGolfCommand extends AbstractCommand {
                 RoundPresentation.skip(player);
                 if (findActiveRound(player.getUniqueId()) instanceof RoundImpl round)
                     round.play().spectating().skip(player.getUniqueId());
+                else NDGManager.getInstance().getClubhouse().skipRangeCamera(player.getUniqueId());
             }
             case "lie" -> {
                 GameRound active = this.findActiveRound(player.getUniqueId());
@@ -186,6 +187,7 @@ public class DiscGolfCommand extends AbstractCommand {
             return matching(args[0], commands);
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("clubhouse")) return matching(args[1], List.of("visit"));
+        if (args.length == 2 && args[0].equalsIgnoreCase("guide")) return matching(args[1], List.of("lesson", "retry", "skip"));
         if (args.length == 2 && args[0].equalsIgnoreCase("library")) return matching(args[1], List.of("code", "ghost"));
         if (args.length == 3 && args[0].equalsIgnoreCase("library") && args[1].equalsIgnoreCase("ghost"))
             return matching(args[2], List.of("on", "off", "play", "compare"));
@@ -410,12 +412,13 @@ public class DiscGolfCommand extends AbstractCommand {
 
     private void spectating(Player player, String[] args) {
         UUID id = player.getUniqueId();
+        boolean live = args[0].equalsIgnoreCase("camera");
         if (!(findActiveRound(id) instanceof RoundImpl round)) {
-            player.sendMessage(ChatColor.RED + "Camera and replay settings are available during a round.");
+            if (live) rangeCamera(player, args);
+            else player.sendMessage(ChatColor.RED + "Instant replay settings are available during a round.");
             return;
         }
         var camera = round.play().spectating();
-        boolean live = args[0].equalsIgnoreCase("camera");
         String label = live ? "Disc camera" : "Instant replays";
         if (!(live ? camera.cameraAvailable() : camera.replaysAvailable())) {
             player.sendMessage(ChatColor.RED + label + " disabled by the server.");
@@ -431,6 +434,23 @@ public class DiscGolfCommand extends AbstractCommand {
         }
         boolean enabled = live ? camera.follows(id) : camera.watchesReplays(id);
         player.sendMessage(ChatColor.AQUA + label + ": " + (enabled ? "on" : "off") + " for this round.");
+    }
+
+    private void rangeCamera(Player player, String[] args) {
+        var clubhouse = NDGManager.getInstance().getClubhouse();
+        if (!clubhouse.rangeCameraAvailable()) {
+            player.sendMessage(ChatColor.RED + "Disc camera disabled by the server.");
+            return;
+        }
+        UUID id = player.getUniqueId();
+        if (args.length == 2 && (args[1].equalsIgnoreCase("on") || args[1].equalsIgnoreCase("off"))) {
+            clubhouse.rangeCameraEnabled(id, args[1].equalsIgnoreCase("on"));
+        } else if (args.length != 1) {
+            player.sendMessage(ChatColor.RED + "Use /ndg camera <on|off>.");
+            return;
+        }
+        player.sendMessage(ChatColor.AQUA + "Disc camera: " + (clubhouse.rangeCameraEnabled(id) ? "on" : "off")
+                + " for practice range throws.");
     }
 
     private void sendStatus(Player player) {
@@ -517,6 +537,21 @@ public class DiscGolfCommand extends AbstractCommand {
         }
 
         player.sendMessage(ChatColor.YELLOW + "You are not in a round or queue.");
+    }
+
+    private void guide(Player player, String[] args) {
+        if (args.length == 1) {
+            PlayGuide.open(player);
+            return;
+        }
+        var clubhouse = NDGManager.getInstance().getClubhouse();
+        if (args.length == 2) switch (args[1].toLowerCase(Locale.ROOT)) {
+            case "lesson" -> { clubhouse.openLesson(player); return; }
+            case "retry" -> { clubhouse.startLesson(player); return; }
+            case "skip" -> { clubhouse.skipLesson(player); return; }
+            default -> { }
+        }
+        player.sendMessage(ChatColor.YELLOW + "Use /ndg guide [lesson|retry|skip].");
     }
 
     private void practice(Player player, String[] args) {
@@ -964,7 +999,7 @@ public class DiscGolfCommand extends AbstractCommand {
         sender.sendMessage(ChatColor.GRAY + "/ndg lie <1|2> - Choose a lie in Best Shot Doubles.");
         sender.sendMessage(ChatColor.GRAY + "/ndg leave - Leave the queue.");
         sender.sendMessage(ChatColor.GRAY + "/ndg menu - Open the round picker.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg guide - Open the controls and practice guide.");
+        sender.sendMessage(ChatColor.GRAY + "/ndg guide - Open the controls and replay the putting lesson.");
         sender.sendMessage(ChatColor.GRAY + "/ndg status - Show your queue or round status.");
         sender.sendMessage(ChatColor.GRAY + "/ndg score - Show your scorecard.");
         sender.sendMessage(ChatColor.GRAY + "/ndg summary - Show your most recent completed round.");

@@ -38,6 +38,7 @@ import normalmanv2.normalDiscGolf.impl.round.OneDiscRound;
 import normalmanv2.normalDiscGolf.impl.round.EliminationRound;
 import normalmanv2.normalDiscGolf.impl.round.ClosestToPinRound;
 import normalmanv2.normalDiscGolf.impl.round.RoundFormat;
+import normalmanv2.normalDiscGolf.impl.team.TeamImpl;
 import org.bukkit.*;
 import org.bukkit.block.data.type.Light;
 import org.bukkit.configuration.MemoryConfiguration;
@@ -54,6 +55,10 @@ public final class ServerSmokeChecks extends JavaPlugin {
             getServer().getPluginManager().registerEvents(new TeeTeleportGuard(), this);
             return;
         }
+        if (Boolean.getBoolean("ndg.smoke.diagnostics")) {
+            Bukkit.getScheduler().runTask(this, this::prepareDiagnosticsFixture);
+            return;
+        }
         Bukkit.getScheduler().runTaskLater(this, () -> {
             try { verify(); getLogger().info("NDG_SMOKE_PASS"); }
             catch(Throwable failure) { getLogger().log(java.util.logging.Level.SEVERE,"NDG_SMOKE_FAIL",failure); }
@@ -62,6 +67,22 @@ public final class ServerSmokeChecks extends JavaPlugin {
                 Bukkit.getScheduler().runTaskLater(this, Bukkit::shutdown, 2);
             }
         }, 40);
+    }
+
+    private void prepareDiagnosticsFixture() {
+        var plugin = NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class);
+        plugin.getLogger().log(java.util.logging.Level.WARNING, "NDG_DIAGNOSTIC_SECRET_MESSAGE",
+                new java.io.IOException("NDG_DIAGNOSTIC_SECRET_CAUSE"));
+        var handler = NDGManager.getInstance().getRoundHandler();
+        String id = "ndg_diagnostics_" + UUID.randomUUID();
+        var grid = new CourseGrid(1, 1, List.of(TileTypes.values()), 1, 9223372036854775806L,
+                CourseGrid.Layout.PARKLAND, CourseGenerationSettings.defaults(CourseTerrain.DESERT));
+        var course = new CourseImpl(Division.JUNIOR, grid, id, "Failure Fixture");
+        GameRound round = handler.createQueuedRound("ffa", course, id,
+                new DefaultRoundSettings(1, RoundType.RECREATIONAL, Division.JUNIOR, false));
+        round.addTeam(new TeamImpl(UUID.randomUUID(), 1));
+        handler.startRound(round);
+        check(!handler.isBuildingCourse(round), "failed course is removed from preparation");
     }
     private void verify() throws Exception {
         var manager=NDGManager.getInstance();

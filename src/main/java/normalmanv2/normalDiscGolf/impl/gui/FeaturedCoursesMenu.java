@@ -23,7 +23,7 @@ public final class FeaturedCoursesMenu extends InventoryGUI {
     private int page;
 
     private FeaturedCoursesMenu(List<FeaturedCourse> courses) {
-        super(MenuSkin.LOBBIES, "Featured Courses");
+        super(MenuSkin.FEATURED);
         this.courses = courses;
     }
 

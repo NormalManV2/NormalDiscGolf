@@ -700,6 +700,7 @@ public class CourseGrid {
     public List<TileTypes> tileTypes() { return tileTypes; }
     public boolean isThemed() { return themed != null; }
     public boolean hasMandatoryRoutes() { return !mandatoryGates.isEmpty(); }
+    public boolean mandatoryRoutesEnabled() { return generateMandatoryRoutes; }
     public MandatoryGate mandatoryGate(int hole) { return mandatoryGates.get(hole); }
     public int difficultyRating() { return themed == null ? 0 : themed.difficulty(); }
 

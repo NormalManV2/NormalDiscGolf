@@ -38,7 +38,7 @@ public final class ShotSetupMenu extends InventoryGUI {
     private final RoundImpl round;
 
     private ShotSetupMenu(RoundImpl round) {
-        super(MenuSkin.ROUND_BAG, "Shot Setup");
+        super(MenuSkin.SHOT_SETUP);
         this.round = round;
     }
 

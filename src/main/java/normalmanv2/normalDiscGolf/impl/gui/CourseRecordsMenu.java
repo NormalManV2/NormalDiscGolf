@@ -32,7 +32,8 @@ public final class CourseRecordsMenu extends InventoryGUI {
     private CourseRecordsMenu(CourseLibraryEntry entry, List<StrokeStandings.Standing> standings,
                               String backCommand, String textCommand, FeaturedChallenge.Definition challenge,
                               boolean archived, FeaturedChallenge.PersonalBest personalBest) {
-        super(MenuSkin.SCORECARD, archived ? "Archived Challenge" : challenge == null ? "Course Records" : "Featured Challenge");
+        super(challenge == null ? MenuSkin.SCORECARD : MenuSkin.CHALLENGE,
+                archived ? "Archived Challenge" : challenge == null ? "Course Records" : "Featured Challenge");
         this.entry = entry;
         this.standings = standings;
         this.backCommand = backCommand;

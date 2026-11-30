@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 public final class DiscShop extends InventoryGUI {
+    private static final int TRY_ON_RANGE = 34;
     private static final DateTimeFormatter RESTOCK_TIME =
             DateTimeFormatter.ofPattern("EEE HH:mm 'UTC'", java.util.Locale.ENGLISH).withZone(ZoneOffset.UTC);
     private DiscModel selected;
@@ -26,6 +27,13 @@ public final class DiscShop extends InventoryGUI {
 
     public static void open(Player player) {
         if (ShopActions.betweenRounds(player)) NDGManager.getInstance().getGuiManager().openGUI(new DiscShop(), player);
+    }
+
+    static void openOffer(Player player, DiscModel model) {
+        if (!ShopActions.betweenRounds(player)) return;
+        var shop = new DiscShop();
+        shop.selected = model;
+        NDGManager.getInstance().getGuiManager().openGUI(shop, player);
     }
 
     public static void change(Player player, DiscModel model, boolean purchase) {
@@ -68,6 +76,11 @@ public final class DiscShop extends InventoryGUI {
             else if (slot == 33 && NDGManager.getInstance().getClubhouse().available()) {
                 DiscModel trial = selected;
                 ShopItems.navigate(player, getInventory(), () -> NDGManager.getInstance().getClubhouse().tryDisc(player, trial));
+                return;
+            }
+            else if (slot == TRY_ON_RANGE && NDGManager.getInstance().getClubhouse().rangeAvailable()) {
+                DiscModel offer = selected;
+                ShopItems.navigate(player, getInventory(), () -> NDGManager.getInstance().getClubhouse().openRange(player, offer));
                 return;
             }
             else if (slot == 31) {
@@ -150,6 +163,9 @@ public final class DiscShop extends InventoryGUI {
         if (NDGManager.getInstance().getClubhouse().available())
             menu.setItem(33, ShopItems.icon(Material.TARGET, ChatColor.GREEN + "Try in Practice",
                     ChatColor.GRAY + "Free practice with this disc"));
+        if (NDGManager.getInstance().getClubhouse().rangeAvailable())
+            menu.setItem(TRY_ON_RANGE, ShopItems.icon(Material.COMPASS, ChatColor.GREEN + "Try on the Range",
+                    ChatColor.GRAY + "Compare this disc with one from your bag"));
         if (bag.packed().contains(selected)) {
             menu.setItem(31, ShopItems.icon(Material.LIME_DYE, ChatColor.GREEN + "Already packed"));
         } else if (bag.owns(selected)) {

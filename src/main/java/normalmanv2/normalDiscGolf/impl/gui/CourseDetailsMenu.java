@@ -29,7 +29,7 @@ public final class CourseDetailsMenu extends InventoryGUI {
     private final boolean saved;
 
     private CourseDetailsMenu(CourseLibraryEntry entry, Source source, String code, boolean saved) {
-        super(MenuSkin.GUIDE, source.title);
+        super(MenuSkin.COURSE_DETAILS, source.title);
         this.entry = entry;
         this.source = source;
         this.code = code;

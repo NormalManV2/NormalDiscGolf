@@ -1,26 +1,24 @@
 package normalmanv2.normalDiscGolf.impl.clubhouse;
 
-import normalmanv2.normalDiscGolf.impl.util.BukkitCompatibility;
-
+import org.bukkit.ChatColor;
 import org.bukkit.HeightMap;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
-import org.bukkit.block.Sign;
-import org.bukkit.block.data.Rotatable;
 import org.bukkit.block.data.type.Stairs;
 import org.bukkit.util.BoundingBox;
+
+import static normalmanv2.normalDiscGolf.impl.clubhouse.ClubhouseDisplays.Station.*;
+import static normalmanv2.normalDiscGolf.impl.clubhouse.ClubhouseDisplays.Style.*;
 
 record ClubhouseSite(World world, int x, int y, int z) {
     private static final int HALF_WIDTH = 12;
     private static final int LENGTH = 24;
     private static final int BASKET_Z = 20;
-    private static final int BOARD_X = 10;
-    private static final int BOARD_Z = 4;
     private static final int MAX_ENTRANCE_STEPS = 12;
-    private static final int[] DISTANCES = {4, 8, 12};
+    private static final PracticeTee[] PUTTS = {PracticeTee.PUTT_4, PracticeTee.PUTT_8, PracticeTee.PUTT_12};
 
     static ClubhouseSite find(World world) {
         var spawn = world.getSpawnLocation();
@@ -56,16 +54,13 @@ record ClubhouseSite(World world, int x, int y, int z) {
         }
         buildEntrance(entranceDepth);
 
-        counter(-8, Material.DARK_OAK_PLANKS, "§6Pro Shop", "Rotating stock", "Right-click");
-        counter(8, Material.OAK_PLANKS, "§bDaily Course", "Leaderboard", "Right-click");
-        sign(BOARD_X, 1, BOARD_Z, "§bDaily Top 3", "", "", "");
+        counter(-8, Material.DARK_OAK_PLANKS);
+        counter(8, Material.OAK_PLANKS);
         place(0, 1, 5, Material.STRIPPED_SPRUCE_WOOD);
-        sign(0, 2, 5, "§aPutting Green", "Try any disc", "Right-click", "");
 
-        for (int distance : DISTANCES) {
-            int dz = BASKET_Z - distance;
+        for (var tee : PUTTS) {
+            int dz = BASKET_Z - tee.distance();
             for (int dx = -1; dx <= 1; dx++) set(dx, 0, dz, Material.SMOOTH_STONE);
-            sign(2, 1, dz, "§a" + distance + " blocks", "Right-click to", "aim a practice", "throw");
         }
 
         set(0, 0, BASKET_Z, Material.GREEN_TERRACOTTA);
@@ -112,43 +107,47 @@ record ClubhouseSite(World world, int x, int y, int z) {
         }
     }
 
-    private void counter(int center, Material timber, String title, String line, String action) {
+    private void counter(int center, Material timber) {
         for (int dx = -2; dx <= 2; dx++) place(center + dx, 1, 3, timber);
         for (int side : new int[]{-2, 2}) for (int dy = 2; dy <= 4; dy++)
             place(center + side, dy, 4, Material.STRIPPED_SPRUCE_LOG);
         for (int dx = -3; dx <= 3; dx++) for (int dz = 2; dz <= 6; dz++)
             place(center + dx, dz == 2 || dz == 6 ? 4 : 5, dz, Material.SPRUCE_SLAB);
         place(center, 1, 4, Material.BARREL);
-        sign(center, 2, 3, title, line, action, "");
-        place(center - 1, 2, 3, Material.LANTERN);
+        place(center - 2, 2, 3, Material.LANTERN);
     }
 
-    private void sign(int dx, int dy, int dz, String... lines) {
-        Block block = block(dx, dy, dz);
-        place(dx, dy, dz, Material.SPRUCE_SIGN);
-        if (!(block.getState() instanceof Sign sign)) return;
-        var direction = (Rotatable) block.getBlockData();
-        direction.setRotation(BlockFace.NORTH);
-        block.setBlockData(direction, false);
-        updateSign(dx, dy, dz, lines);
-    }
+    void addDisplays(ClubhouseDisplays displays) {
+        ClubhouseDisplays.removeLegacySign(block(-8, 2, 3), "Pro Shop");
+        ClubhouseDisplays.removeLegacySign(block(8, 2, 3), "Daily Course");
+        ClubhouseDisplays.removeLegacySign(block(10, 1, 4), "Daily Top 3");
+        ClubhouseDisplays.removeLegacySign(block(0, 2, 5), "Putting Green");
 
-    private void updateSign(int dx, int dy, int dz, String... lines) {
-        if (!(block(dx, dy, dz).getState() instanceof Sign sign)) return;
-        boolean changed = false;
-        for (int i = 0; i < lines.length; i++) if (!lines[i].equals(sign.getLine(i))) {
-            sign.setLine(i, lines[i]);
-            changed = true;
+        displays.add(new ClubhouseDisplays.Panel(at(.5, 3.9, 2.25), 4.9f, .64f, 1.7f, 1, GOLD,
+                "PARKLAND CLUBHOUSE", "", null, null));
+        displays.add(new ClubhouseDisplays.Panel(at(-7.5, 2.06, 3.20), 3.5f, 1.28f, 1.55f, .92f, GOLD,
+                "PRO SHOP", ChatColor.WHITE + "Rotating discs & gear\n" + ChatColor.YELLOW + "Right-click to shop", SHOP, null));
+        displays.add(new ClubhouseDisplays.Panel(at(8.5, 2.06, 3.20), 3.5f, 1.70f, 1.25f, .88f, AQUA,
+                "DAILY LEADERBOARD", ChatColor.GRAY + "No scores yet\n" + ChatColor.AQUA + "Right-click for standings", DAILY, null));
+
+        kiosk(displays, 4.25, AQUA, "COURSE LIBRARY", "Find a saved layout", LIBRARY);
+        kiosk(displays, .5, GREEN, "PRACTICE", "Putting & practice lanes", PRACTICE);
+        kiosk(displays, -3.25, GOLD, "PLAY A ROUND", "Browse round lobbies", QUEUE);
+
+        for (var tee : PUTTS) {
+            int dz = BASKET_Z - tee.distance();
+            String label = tee.distance() + " blocks";
+            ClubhouseDisplays.removeLegacySign(block(2, 1, dz), label);
+            displays.add(new ClubhouseDisplays.Panel(at(2.5, 1.26, dz + .25), 1.85f, .73f, .92f, .65f, GREEN,
+                    label, ChatColor.WHITE + "Right-click to aim", PRACTICE, tee));
         }
-        if (changed || BukkitCompatibility.needsWax(sign)) {
-            BukkitCompatibility.setWaxed(sign, true);
-            sign.update(false, false);
-        }
     }
 
-    int boardChunkX() { return (x + BOARD_X) >> 4; }
-    int boardChunkZ() { return (z + BOARD_Z) >> 4; }
-    void updateBoard(String[] lines) { updateSign(BOARD_X, 1, BOARD_Z, lines); }
+    private void kiosk(ClubhouseDisplays displays, double dx, ClubhouseDisplays.Style style, String title,
+                       String body, ClubhouseDisplays.Station station) {
+        displays.add(new ClubhouseDisplays.Panel(at(dx, 2.06, 5.20), 2.72f, 1.10f, 1.04f, .82f, style,
+                title, ChatColor.WHITE + body + "\n" + style.heading() + "Right-click to open", station, null));
+    }
 
     private void place(int dx, int dy, int dz, Material material) {
         Block block = block(dx, dy, dz);
@@ -161,6 +160,7 @@ record ClubhouseSite(World world, int x, int y, int z) {
     }
 
     private Block block(int dx, int dy, int dz) { return world.getBlockAt(x + dx, y + dy, z + dz); }
+    private Location at(double dx, double dy, double dz) { return new Location(world, x + dx, y + dy, z + dz); }
 
     Location entrance() { return new Location(world, x + .5, y + 1, z + 1.5, 0, 0); }
     Location tee(int distance) { return new Location(world, x + .5, y + 1, z + BASKET_Z - distance + .5, 0, 0); }
@@ -172,13 +172,4 @@ record ClubhouseSite(World world, int x, int y, int z) {
                 && block.getY() >= y && block.getY() <= y + 5 && block.getZ() >= z && block.getZ() <= z + LENGTH;
     }
 
-    int station(Block block) {
-        if (!owns(block) || block.getType() != Material.SPRUCE_SIGN) return 0;
-        int dx = block.getX() - x, dy = block.getY() - y, dz = block.getZ() - z;
-        if (dx == -8 && dy == 2 && dz == 3) return -1;
-        if (dx == 8 && dy == 2 && dz == 3 || dx == BOARD_X && dy == 1 && dz == BOARD_Z) return -2;
-        if (dx == 0 && dy == 2 && dz == 5) return -3;
-        if (dx == 2 && dy == 1) for (int distance : DISTANCES) if (dz == BASKET_Z - distance) return distance;
-        return 0;
-    }
 }

@@ -14,6 +14,7 @@ public class PlayerData {
     private DecalLocker decalLocker = new DecalLocker();
     private Set<String> unavailableDiscIds = Set.of();
     private ClubhouseProgress clubhouse = new ClubhouseProgress();
+    private boolean puttingLessonDismissed;
     private RoundSummary latestRoundSummary;
     private Set<String> competitionRewards = Set.of();
 
@@ -38,6 +39,8 @@ public class PlayerData {
     public void setUnavailableDiscIds(Set<String> ids) { unavailableDiscIds = Set.copyOf(ids); }
     public ClubhouseProgress getClubhouse() { return clubhouse; }
     public void setClubhouse(ClubhouseProgress clubhouse) { this.clubhouse = clubhouse; }
+    public boolean isPuttingLessonDismissed() { return puttingLessonDismissed; }
+    public void setPuttingLessonDismissed(boolean dismissed) { puttingLessonDismissed = dismissed; }
 
     public RoundSummary getLatestRoundSummary() { return latestRoundSummary; }
     public void setLatestRoundSummary(RoundSummary summary) { this.latestRoundSummary = summary; }

@@ -7,6 +7,7 @@ import normalmanv2.normalDiscGolf.api.team.Team;
 import normalmanv2.normalDiscGolf.common.division.Division;
 import normalmanv2.normalDiscGolf.common.round.*;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
+import normalmanv2.normalDiscGolf.impl.admin.DiagnosticReports.Phase;
 import normalmanv2.normalDiscGolf.impl.course.CourseImpl;
 import normalmanv2.normalDiscGolf.impl.course.custom.CustomCourse;
 import normalmanv2.normalDiscGolf.impl.competition.DailyCourse;
@@ -110,6 +111,7 @@ public class RoundHandler {
         if (round.getCourse() instanceof CustomCourse course) {
             List<String> errors = course.validate();
             if (!errors.isEmpty()) {
+                plugin.diagnosticReports().noteCourse(round, Phase.START_FAILED);
                 this.sendRoundMessage(round, ChatColor.RED + "Custom course could not start. " + errors.get(0));
                 discardRound(round);
                 return;
@@ -121,6 +123,7 @@ public class RoundHandler {
         try {
             result = round.start();
         } catch (RuntimeException exception) {
+            plugin.diagnosticReports().noteCourse(round, Phase.START_FAILED);
             this.plugin.getLogger().log(java.util.logging.Level.SEVERE, "Could not start round " + round.getId(), exception);
             this.sendRoundMessage(round, ChatColor.RED + "The round could not start. You can queue again.");
             cancelRound(round);
@@ -128,7 +131,12 @@ public class RoundHandler {
         }
         if (result == RoundResult.NOT_ENOUGH_TEAMS)
             this.sendRoundMessage(round, ChatColor.YELLOW + "The round no longer has enough players. You can queue again.");
-        if (result != RoundResult.SUCCESS && result != RoundResult.ALREADY_STARTED) cancelRound(round);
+        if (result == RoundResult.SUCCESS || result == RoundResult.ALREADY_STARTED) {
+            plugin.diagnosticReports().noteCourse(round, Phase.ACTIVE);
+        } else {
+            plugin.diagnosticReports().noteCourse(round, Phase.START_FAILED);
+            cancelRound(round);
+        }
     }
 
     public void endRound(GameRound round) {
@@ -138,6 +146,7 @@ public class RoundHandler {
         }
 
         DiscFlightManager.cleanupRound(round.getId());
+        plugin.diagnosticReports().noteCourse(round, Phase.FINISHED);
         round.setState(RoundState.END);
         this.cleanupEndedRounds();
     }
@@ -280,6 +289,7 @@ public class RoundHandler {
 
         round.setState(RoundState.PREPARING);
         this.preparingRounds.add(round);
+        plugin.diagnosticReports().noteCourse(round, Phase.PREPARING);
         this.sendRoundMessage(round, ChatColor.YELLOW + "Preparing course. The lobby stays open while the course builds.");
         long started = System.nanoTime();
         try {
@@ -330,6 +340,7 @@ public class RoundHandler {
     }
 
     private void finishPreparation(GameRound round) {
+        plugin.diagnosticReports().noteCourse(round, Phase.READY);
         this.preparationTasks.remove(round);
         this.preparationBars.remove(round);
         this.preparingRounds.remove(round);
@@ -356,7 +367,8 @@ public class RoundHandler {
         }
 
         this.sendRoundMessage(round, ChatColor.RED + "Course preparation failed. The round was canceled. You can queue again.");
-        this.plugin.getLogger().warning("Round " + round.getId() + " canceled during preparation: " + exception.getMessage());
+        plugin.diagnosticReports().noteCourse(round, Phase.PREPARATION_FAILED);
+        this.plugin.getLogger().log(java.util.logging.Level.WARNING, "Round " + round.getId() + " canceled during preparation", exception);
         this.cancelPreparingRound(round, null);
     }
 

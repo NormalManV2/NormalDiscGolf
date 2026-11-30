@@ -133,6 +133,8 @@ public class PlayerProfileStore {
         ScoreDecal equipped = ScoreDecal.find(configuration.getString("score-decals.equipped", "none"));
         data.setDecalLocker(new DecalLocker(decals, equipped));
         data.setClubhouse(loadClubhouse(configuration));
+        // Profiles that predate the lesson can replay it from the guide.
+        data.setPuttingLessonDismissed(configuration.getBoolean("clubhouse.putting-lesson-dismissed", true));
         var receipts = new HashSet<>(configuration.getStringList("competition-rewards"));
         receipts.addAll(configuration.getStringList("tournament-rewards"));
         data.setCompetitionRewards(receipts);
@@ -159,6 +161,7 @@ public class PlayerProfileStore {
         configuration.set("score-decals.unlocked", decals.unlocked().stream().map(ScoreDecal::id).sorted().toList());
         configuration.set("score-decals.equipped", decals.equipped().id());
         saveClubhouse(configuration, playerData.getClubhouse());
+        configuration.set("clubhouse.putting-lesson-dismissed", playerData.isPuttingLessonDismissed());
         configuration.set("competition-rewards", playerData.getCompetitionRewards().stream().sorted().toList());
 
         try {
