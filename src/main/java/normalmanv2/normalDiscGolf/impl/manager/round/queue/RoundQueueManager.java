@@ -15,12 +15,12 @@ import normalmanv2.normalDiscGolf.impl.course.grid.CourseGenerationProfile;
 import normalmanv2.normalDiscGolf.impl.course.grid.CourseTerrain;
 import normalmanv2.normalDiscGolf.impl.course.CourseImpl;
 import normalmanv2.normalDiscGolf.impl.course.custom.CustomCourse;
+import normalmanv2.normalDiscGolf.impl.course.library.FeaturedChallenge;
 import normalmanv2.normalDiscGolf.impl.course.library.SavedCourse;
 import normalmanv2.normalDiscGolf.impl.competition.DailyCourse;
 import normalmanv2.normalDiscGolf.impl.course.tile.TileTypes;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
 import normalmanv2.normalDiscGolf.impl.manager.round.lifecycle.RoundHandler;
-import normalmanv2.normalDiscGolf.impl.player.PlayerData;
 import normalmanv2.normalDiscGolf.impl.player.PlayerDataManager;
 import normalmanv2.normalDiscGolf.impl.round.DoublesRound;
 import normalmanv2.normalDiscGolf.impl.round.FFARound;
@@ -28,10 +28,10 @@ import normalmanv2.normalDiscGolf.impl.round.MatchPlayRound;
 import normalmanv2.normalDiscGolf.impl.round.EliminationRound;
 import normalmanv2.normalDiscGolf.impl.round.RoundFormat;
 import normalmanv2.normalDiscGolf.impl.round.DailyRound;
+import normalmanv2.normalDiscGolf.impl.round.FeaturedChallengeRound;
 import normalmanv2.normalDiscGolf.impl.team.TeamImpl;
 import normalmanv2.normalDiscGolf.impl.util.Constants;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 
@@ -54,7 +54,28 @@ public class RoundQueueManager {
         DAILY_UNAVAILABLE,
         LOBBY_UNAVAILABLE,
         TERRAIN_UNAVAILABLE,
-        PRESET_UNAVAILABLE
+        PRESET_UNAVAILABLE;
+
+        public String message() {
+            return switch (this) {
+                case INVALID_FORMAT -> "Unknown round format. Available formats: " + String.join(", ",
+                        Arrays.stream(RoundFormat.values()).filter(RoundFormat::canQueueDirectly).map(RoundFormat::id).toList()) + ".";
+                case RESOURCE_PACK_REQUIRED -> "A party member must finish loading the server resource pack.";
+                case PLAYER_DATA_MISSING -> "A party member is missing player data. Have them rejoin and try again.";
+                case PLAYER_OFFLINE -> "All party members must be online before queueing.";
+                case PLAYER_IN_ACTIVE_ROUND -> "A party member is already in an active or preparing round.";
+                case PLAYER_ALREADY_QUEUED -> "A party member is already queued.";
+                case DIVISION_MISMATCH -> "All party members must be in the same division to queue together.";
+                case PARTY_TOO_LARGE -> "That party is too large for this round format.";
+                case ROUND_FULL -> "No queued round has enough space for your party yet.";
+                case CUSTOM_COURSE_BUSY -> "A round is already using that course.";
+                case DAILY_UNAVAILABLE -> "The Daily Course is currently unavailable.";
+                case LOBBY_UNAVAILABLE -> "That lobby has already started or closed. Choose an open lobby.";
+                case TERRAIN_UNAVAILABLE -> "That terrain is unavailable for this mode or course preset.";
+                case PRESET_UNAVAILABLE -> "That course preset is unavailable. Choose a preset from the lobby menu.";
+                case SUCCESS -> "Queued.";
+            };
+        }
     }
 
     public record Lobby(String id, CourseTerrain terrain, long seed, int holes, String preset, int capacity,
@@ -62,7 +83,6 @@ public class RoundQueueManager {
 
     private final RoundHandler roundHandler;
     private final Set<GameRound> queuedRounds;
-    private final Map<Division, Map<UUID, String>> playerQueue;
     private final PlayerDataManager playerDataManager;
     private final Map<GameRound, Long> readySince = new HashMap<>();
 
@@ -70,40 +90,15 @@ public class RoundQueueManager {
         this.roundHandler = roundHandler;
         this.playerDataManager = playerDataManager;
         this.queuedRounds = new LinkedHashSet<>();
-        this.playerQueue = new HashMap<>();
-        for (Division division : Division.values()) {
-            this.playerQueue.put(division, new HashMap<>());
-        }
     }
 
     public void clear() {
         this.queuedRounds.clear();
-        this.playerQueue.values().forEach(Map::clear);
         this.readySince.clear();
     }
 
     public boolean addPlayerToQueue(UUID player, String roundFormat) {
-        String normalizedFormat = normalizeRoundFormat(roundFormat);
-        if (!packReady(player)) return false;
-        if (normalizedFormat == null || this.isPlayerInActiveRound(player)) {
-            return false;
-        }
-
-        PlayerData playerData = this.playerDataManager.getDataByPlayer(player);
-        if (playerData == null) {
-            return false;
-        }
-
-        Optional<String> queuedFormat = this.getQueuedRoundFormat(player);
-        if (queuedFormat.isPresent() && queuedFormat.get().equalsIgnoreCase(normalizedFormat)) {
-            return false;
-        }
-
-        if (RoundFormat.DAILY.name().equals(normalizedFormat) && currentDaily() == null) return false;
-        this.removePlayerFromQueue(player);
-        Division division = Division.JUNIOR;
-        this.playerQueue.get(division).put(player, normalizedFormat);
-        return true;
+        return addPartyToQueue(List.of(player), roundFormat) == QueueResult.SUCCESS;
     }
 
     public QueueResult addPartyToQueue(Collection<UUID> players, String roundFormat) {
@@ -116,17 +111,15 @@ public class RoundQueueManager {
 
     public QueueResult addPartyToQueue(Collection<UUID> players, String roundFormat, String lobby, CourseTerrain terrain,
                                       String preset) {
-        String normalizedFormat = normalizeRoundFormat(roundFormat);
-        if (normalizedFormat == null) {
-            return QueueResult.INVALID_FORMAT;
-        }
+        RoundFormat format = RoundFormat.parse(roundFormat);
+        if (format == null || !format.canQueueDirectly()) return QueueResult.INVALID_FORMAT;
+        String normalizedFormat = format.id();
 
         List<UUID> playerIds = players.stream().distinct().toList();
         if (playerIds.isEmpty()) {
             return QueueResult.PLAYER_DATA_MISSING;
         }
 
-        RoundFormat format = RoundFormat.parse(normalizedFormat);
         if (format.usesDoublesTeams() && playerIds.size() > Constants.MAXIMUM_PARTY_MEMBERS) {
             return QueueResult.PARTY_TOO_LARGE;
         }
@@ -135,12 +128,14 @@ public class RoundQueueManager {
                 && playerIds.size() > Constants.FFA_ROUND_MAX_PLAYERS) {
             return QueueResult.PARTY_TOO_LARGE;
         }
-        if (normalizedFormat.equals("MATCH") && playerIds.size() > MatchPlayRound.PLAYERS) {
+        if (format == RoundFormat.MATCH && playerIds.size() > MatchPlayRound.PLAYERS) {
             return QueueResult.PARTY_TOO_LARGE;
         }
 
-        QueueResult ready = validatePlayers(playerIds);
+        QueueResult ready = validatePlayers(playerIds, true, true);
         if (ready != QueueResult.SUCCESS) return ready;
+        if (lobby == null && playerIds.stream().anyMatch(id -> getQueuedRound(id)
+                .map(round -> RoundFormat.of(round) == format).orElse(false))) return QueueResult.PLAYER_ALREADY_QUEUED;
         if (preset != null && (format == RoundFormat.DAILY || terrain == null || !"new".equalsIgnoreCase(lobby)))
             return QueueResult.PRESET_UNAVAILABLE;
         var config = config();
@@ -261,13 +256,34 @@ public class RoundQueueManager {
         return joined;
     }
 
+    public QueueResult addPlayersToFeaturedChallenge(Collection<UUID> players, FeaturedChallenge.Definition challenge) {
+        List<UUID> ids = players.stream().distinct().toList();
+        if (ids.isEmpty()) return QueueResult.PLAYER_DATA_MISSING;
+        if (ids.size() > Constants.FFA_ROUND_MAX_PLAYERS) return QueueResult.PARTY_TOO_LARGE;
+        QueueResult ready = validatePlayers(ids);
+        if (ready != QueueResult.SUCCESS) return ready;
+
+        String format = RoundFormat.FEATURED.id();
+        for (GameRound queued : queuedRounds) {
+            if (queued instanceof FeaturedChallengeRound featured && featured.definition().equals(challenge)
+                    && hasCapacityForParty(queued, format, ids.size())) return commitParty(queued, ids, format);
+        }
+        String worldName = createWorldName(format, Division.JUNIOR);
+        var settings = new DefaultRoundSettings(Constants.FFA_ROUND_MAX_PLAYERS, RoundType.RECREATIONAL, Division.JUNIOR, true);
+        var round = roundHandler.createQueuedFeaturedChallenge(challenge, worldName, settings);
+        QueueResult joined = commitParty(round, ids, format);
+        if (joined == QueueResult.SUCCESS) addRoundToQueue(round);
+        else roundHandler.discardRound(round);
+        return joined;
+    }
+
     private QueueResult validatePlayers(List<UUID> playerIds) {
-        return validatePlayers(playerIds, true);
+        return validatePlayers(playerIds, true, false);
     }
 
     public QueueResult addSetupTest(UUID owner, CourseGenerationSettings generation, long seed) {
         List<UUID> players = List.of(owner);
-        QueueResult ready = validatePlayers(players, false);
+        QueueResult ready = validatePlayers(players, false, false);
         if (ready != QueueResult.SUCCESS) return ready;
         Division division = Division.JUNIOR;
         String world = createWorldName("setup", division);
@@ -280,7 +296,7 @@ public class RoundQueueManager {
         return joined;
     }
 
-    private QueueResult validatePlayers(List<UUID> playerIds, boolean requirePack) {
+    private QueueResult validatePlayers(List<UUID> playerIds, boolean requirePack, boolean allowQueueSwitch) {
         for (UUID playerId : playerIds) {
             if (Bukkit.getPlayer(playerId) == null) {
                 return QueueResult.PLAYER_OFFLINE;
@@ -291,12 +307,11 @@ public class RoundQueueManager {
                 return QueueResult.PLAYER_IN_ACTIVE_ROUND;
             }
 
-            if (this.isPlayerQueued(playerId)) {
+            if (!allowQueueSwitch && this.isPlayerQueued(playerId)) {
                 return QueueResult.PLAYER_ALREADY_QUEUED;
             }
 
-            PlayerData playerData = this.playerDataManager.getDataByPlayer(playerId);
-            if (playerData == null) {
+            if (this.playerDataManager.getDataByPlayer(playerId) == null) {
                 return QueueResult.PLAYER_DATA_MISSING;
             }
 
@@ -309,47 +324,31 @@ public class RoundQueueManager {
     }
 
     private QueueResult commitParty(GameRound round, List<UUID> playerIds, String format) {
-        if (round == null || !this.addPartyToQueuedRound(round, playerIds, format)) return QueueResult.ROUND_FULL;
-        // Membership is already in queuedRounds. Only remove the staging entries here.
-        for (UUID id : playerIds) this.playerQueue.values().forEach(queue -> queue.remove(id));
+        if (playerIds.stream().anyMatch(round::containsPlayer)) return QueueResult.PLAYER_ALREADY_QUEUED;
+        if (!this.addPartyToQueuedRound(round, playerIds, format)) return QueueResult.ROUND_FULL;
+        // Release an old spot only after the destination has accepted the entire party.
+        removePlayersFromQueuedRounds(Set.copyOf(playerIds), round);
         return QueueResult.SUCCESS;
     }
 
     public boolean removePlayerFromQueue(UUID player) {
-        boolean removed = false;
-        for (Map<UUID, String> divisionQueue : this.playerQueue.values()) {
-            removed |= divisionQueue.remove(player) != null;
-        }
-        removed |= this.removePlayerFromQueuedRounds(player);
-        return removed;
+        return removePlayersFromQueuedRounds(Set.of(player), null);
     }
 
     public boolean isPlayerQueued(UUID player) {
-        return this.playerQueue.values().stream().anyMatch(queue -> queue.containsKey(player))
-                || this.queuedRounds.stream().anyMatch(round -> round.containsPlayer(player));
+        return getQueuedRound(player).isPresent();
+    }
+
+    public Optional<GameRound> getQueuedRound(UUID player) {
+        return queuedRounds.stream().filter(round -> round.containsPlayer(player)).findFirst();
     }
 
     public Optional<String> getQueuedRoundFormat(UUID player) {
-        Optional<String> queuedFormat = this.playerQueue.values()
-                .stream()
-                .filter(queue -> queue.containsKey(player))
-                .map(queue -> queue.get(player))
-                .findFirst();
-
-        if (queuedFormat.isPresent()) {
-            return queuedFormat;
-        }
-
-        return this.queuedRounds
-                .stream()
-                .filter(round -> round.containsPlayer(player))
-                .map(this::formatForRound)
-                .findFirst();
+        return getQueuedRound(player).map(this::formatForRound);
     }
 
     public Optional<CustomCourse> getQueuedCustomCourse(UUID id) {
-        return queuedRounds.stream().filter(round -> round.containsPlayer(id))
-                .map(GameRound::getCourse).filter(CustomCourse.class::isInstance).map(CustomCourse.class::cast).findFirst();
+        return getQueuedRound(id).map(GameRound::getCourse).filter(CustomCourse.class::isInstance).map(CustomCourse.class::cast);
     }
 
     public void addRoundToQueue(GameRound round) {
@@ -365,59 +364,8 @@ public class RoundQueueManager {
         return this.queuedRounds.contains(round);
     }
 
-    public Map<UUID, String> getPlayerQueue(Division division) {
-        return this.playerQueue.containsKey(division)
-                ? Collections.unmodifiableMap(this.playerQueue.get(division))
-                : Collections.emptyMap();
-    }
-
     public Set<GameRound> getQueuedRounds() {
         return Collections.unmodifiableSet(this.queuedRounds);
-    }
-
-    public void tickPlayerQueue() {
-        for (Division division : Division.values()) {
-            Map<UUID, String> divisionQueue = this.playerQueue.get(division);
-            if (divisionQueue.isEmpty()) continue;
-
-            Iterator<Map.Entry<UUID, String>> iterator = divisionQueue.entrySet().iterator();
-
-            while (iterator.hasNext()) {
-                Map.Entry<UUID, String> queuedPlayer = iterator.next();
-                UUID playerId = queuedPlayer.getKey();
-                Player player = Bukkit.getPlayer(playerId);
-
-                if (player == null) continue;
-
-                if (this.isPlayerInActiveRound(playerId)) {
-                    iterator.remove();
-                    continue;
-                }
-
-                String roundFormat = queuedPlayer.getValue();
-                DailyCourse.Definition daily = RoundFormat.DAILY.name().equals(roundFormat) ? currentDaily() : null;
-                if (RoundFormat.DAILY.name().equals(roundFormat) && daily == null) {
-                    iterator.remove();
-                    player.sendMessage(ChatColor.RED + "The Daily Course is currently unavailable.");
-                    continue;
-                }
-                DefaultRoundSettings settings = this.createSettings(roundFormat, division);
-                GameRound round = findOrCreateRoundForDivision(
-                        roundFormat,
-                        RoundType.RECREATIONAL,
-                        division,
-                        settings, daily);
-
-                if (round == null)
-                    throw new RuntimeException("Error ticking player queue: No suitable round could be found!");
-                if (this.roundHandler.getActiveRounds().contains(round)) continue;
-
-                if (this.addPlayerToQueuedRound(round, playerId, roundFormat)) {
-                    iterator.remove();
-                    player.sendMessage(ChatColor.GREEN + "You joined a " + displayRoundFormat(roundFormat) + " round.");
-                }
-            }
-        }
     }
 
     public void tickRoundQueue() {
@@ -479,24 +427,23 @@ public class RoundQueueManager {
         return !round.getTeams().isEmpty() && round.getTeams().stream().allMatch(Team::isFull);
     }
 
-    private boolean removePlayerFromQueuedRounds(UUID playerId) {
+    private boolean removePlayersFromQueuedRounds(Set<UUID> playerIds, GameRound keep) {
         boolean removed = false;
         Iterator<GameRound> roundIterator = this.queuedRounds.iterator();
         while (roundIterator.hasNext()) {
             GameRound round = roundIterator.next();
+            if (round == keep) continue;
             List<Team> teams = round.getTeams();
 
             for (Team team : teams) {
-                if (!team.contains(playerId)) {
-                    continue;
-                }
-
-                team.removePlayer(playerId);
+                var leaving = team.getTeamMembers().stream().filter(playerIds::contains).toList();
+                if (leaving.isEmpty()) continue;
+                leaving.forEach(team::removePlayer);
+                readySince.remove(round);
                 if (team.getTeamMembers().isEmpty()) {
                     round.removeTeam(team);
                 }
                 removed = true;
-                break;
             }
 
             if (round.getTeams().isEmpty()) {
@@ -509,23 +456,6 @@ public class RoundQueueManager {
         return removed;
     }
 
-    private GameRound findOrCreateRoundForDivision(
-            String roundFormat,
-            RoundType type,
-            Division division,
-            DefaultRoundSettings settings, DailyCourse.Definition daily) {
-        return this.queuedRounds.stream()
-                .filter(round -> this.matchesQueuedRound(round, roundFormat, type, division, daily))
-                .filter(round -> this.hasCapacityForParty(round, roundFormat, 1))
-                .findFirst()
-                .orElseGet(() -> {
-                    GameRound newRound = createLobby(roundFormat, division, settings, daily, null,
-                            CourseGenerationProfile.serverDefault(config()));
-                    this.addRoundToQueue(newRound);
-                    return newRound;
-                });
-    }
-
     private GameRound createLobby(String roundFormat, Division division, DefaultRoundSettings settings,
                                   DailyCourse.Definition daily, CourseTerrain terrain, CourseGenerationProfile profile) {
         String worldName = this.createWorldName(roundFormat, division);
@@ -533,7 +463,7 @@ public class RoundQueueManager {
         return this.roundHandler.createQueuedRound(roundFormat, course, worldName, settings);
     }
 
-    private boolean addPlayerToQueuedRound(GameRound round, UUID playerId, String roundFormat) {
+    private boolean addPlayerToQueuedRound(GameRound round, UUID playerId) {
         if (round instanceof FFARound || round instanceof MatchPlayRound) {
             return round.addTeam(new TeamImpl(playerId, 1));
         }
@@ -580,7 +510,7 @@ public class RoundQueueManager {
             }
 
             if (playerIds.size() == 1) {
-                return this.addPlayerToQueuedRound(round, playerIds.get(0), roundFormat);
+                return this.addPlayerToQueuedRound(round, playerIds.get(0));
             }
 
             List<Team> added = new ArrayList<>();
@@ -653,7 +583,8 @@ public class RoundQueueManager {
         var layout = shortLayout ? CourseGrid.Layout.SHORT : CourseGrid.Layout.PARKLAND;
         long seed = profile.nextSeed();
         CourseGrid grid = new CourseGrid(23, ((holes + 2) / 3) * 7 + 2, List.of(TileTypes.values()),
-                holes, seed, layout, terrain == null ? profile.settings(seed) : profile.settings(terrain));
+                holes, seed, layout, terrain == null ? profile.settings(seed) : profile.settings(terrain),
+                !shortLayout && config().getBoolean("course.mandatory-routes", true));
         return new CourseCreator().create(division, grid, worldName, profile.id() == null ? null : profile.label());
     }
 
@@ -696,15 +627,6 @@ public class RoundQueueManager {
         }
         player.sendMessage("§eAccept the server resource pack and wait for it to finish loading before queueing.");
         return false;
-    }
-
-    private static String normalizeRoundFormat(String roundFormat) {
-        RoundFormat format = RoundFormat.parse(roundFormat);
-        return format == null || !format.canQueueDirectly() ? null : format.name();
-    }
-
-    private static String displayRoundFormat(String roundFormat) {
-        return RoundFormat.parse(roundFormat).label();
     }
 
     private String formatForRound(GameRound round) {

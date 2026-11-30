@@ -153,7 +153,7 @@ public final class FileCourseLibraryStore implements CourseLibraryStore {
         return directory.resolve(owner.toString()).resolve(course + ".yml");
     }
 
-    private static YamlConfiguration encode(CourseLibraryEntry entry) {
+    static YamlConfiguration encode(CourseLibraryEntry entry) {
         var course = entry.course();
         var yaml = new YamlConfiguration();
         yaml.set("schema", SCHEMA_VERSION);
@@ -174,6 +174,7 @@ public final class FileCourseLibraryStore implements CourseLibraryStore {
         yaml.set("preset", course.preset());
         yaml.set("par", course.par());
         yaml.set("difficulty", course.difficulty());
+        if (course.mandatoryRoutes()) yaml.set("mandatory-routes", true);
         yaml.set("name", entry.name());
         if (entry.favorite()) yaml.set("favorite", true);
         return yaml;
@@ -189,6 +190,16 @@ public final class FileCourseLibraryStore implements CourseLibraryStore {
         var yaml = new YamlConfiguration();
         try {
             yaml.load(reader);
+        } catch (InvalidConfigurationException invalid) {
+            throw new IOException("Invalid course data", invalid);
+        }
+        var entry = decode(yaml);
+        if (!filename.equals(entry.course().id() + ".yml")) throw new IOException("Course recipe does not match its ID");
+        return entry;
+    }
+
+    static CourseLibraryEntry decode(YamlConfiguration yaml) throws IOException {
+        try {
             if (yaml.getInt("schema") != SCHEMA_VERSION || yaml.getInt("generator") != CourseGrid.GENERATOR_VERSION)
                 throw new IOException("Unsupported course file or generator version");
             if (!yaml.isLong("seed") && !yaml.isInt("seed")) throw new IOException("Invalid course seed");
@@ -200,10 +211,9 @@ public final class FileCourseLibraryStore implements CourseLibraryStore {
                     yaml.getInt("grid-depth"), yaml.getStringList("tile-types").stream().map(TileTypes::valueOf).toList(),
                     CourseGrid.Layout.valueOf(yaml.getString("layout", "")), settings,
                     RoundFormat.valueOf(yaml.getString("replay-format", "")), yaml.getString("preset"),
-                    yaml.getInt("par"), yaml.getInt("difficulty", -1));
-            if (!filename.equals(course.id() + ".yml")) throw new IOException("Course recipe does not match its ID");
+                    yaml.getInt("par"), yaml.getInt("difficulty", -1), yaml.getBoolean("mandatory-routes"));
             return new CourseLibraryEntry(course, yaml.getString("name"), yaml.getBoolean("favorite"));
-        } catch (InvalidConfigurationException | IllegalArgumentException invalid) {
+        } catch (IllegalArgumentException invalid) {
             throw new IOException("Invalid course data", invalid);
         }
     }

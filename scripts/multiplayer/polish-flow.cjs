@@ -7,6 +7,7 @@ const players = ['PolishA', 'PolishB'].map(connect)
 const [a, b] = players
 const shotBar = bot => Object.values(bot.bossBars).find(bar => /^(Throw|Putt) Power:|^Release Timing:/.test(String(bar.title)))
 const cancelled = /^Aim cancelled\. Your lie and turn are unchanged\.$/
+const itemText = (state, slot) => JSON.stringify(state.bot.currentWindow?.slots[slot]?.components ?? [])
 
 for (const state of players) {
   state.rows = new Map()
@@ -30,6 +31,34 @@ async function windowFrom(state, open, slot, material) {
   await until(() => state.bot.currentWindow?.slots[slot]?.name === material, 'menu contains ' + material)
 }
 
+async function setUpShot(first, waiting) {
+  first.bot.setQuickBarSlot(7)
+  await pause(150)
+  await windowFrom(first, () => first.bot.activateItem(), 22, 'compass')
+  assert.match(itemText(first, 22), /Shot Setup/)
+  await windowFrom(first, () => first.bot.clickWindow(22, 0, 0), 26, 'barrier')
+  assert.match(itemText(first, 7), /Wind: calm/)
+  assert.match(itemText(first, 11), /Selected/)
+  assert.match(itemText(first, 15), /Tomahawk/)
+  assert.match(itemText(first, 16), /Thumber/)
+  for (const slot of [1, 3, 5, 14]) await first.bot.clickWindow(slot, 0, 0)
+  await until(() => itemText(first, 14).includes('Selected'), 'the flex stance is selected in the menu')
+  await command(first, 'shot', /hyzer.*flex stance.*timing on.*preview off/)
+  await command(waiting, 'shot', /flat.*normal stance.*timing off.*preview on/)
+  await first.bot.clickWindow(12, 0, 0)
+  await until(() => itemText(first, 12).includes('Selected'), 'the putting stance is selected in the menu')
+  await command(first, 'shot', /hyzer.*putt stance/)
+  await first.bot.clickWindow(11, 0, 0)
+  await until(() => itemText(first, 11).includes('Selected'), 'the normal stance is restored')
+  await command(first, 'shot angle flat', /flat.*normal stance.*timing on.*preview off/)
+  await windowFrom(first, () => first.bot.clickWindow(18, 0, 0), 22, 'compass')
+  assert.match(itemText(first, 11), /Starter Driver/)
+  const selecting = first.messages.length
+  await first.bot.clickWindow(11, 0, 0)
+  await until(() => !first.bot.currentWindow && first.messages.slice(selecting).includes('Selected Starter Driver.'),
+    'the round bag can equip a disc')
+}
+
 async function main() {
   await until(() => players.every(state => state.spawned && state.messages.includes('Parkland disc models are ready.')),
     'both 1.21.8 clients join and apply the pack', 30000)
@@ -43,18 +72,25 @@ async function main() {
   await until(() => !shotBar(a.bot), 'practice cancel removes the boss bar')
   await command(a, 'shot cancel', /^You are not aiming a throw\.$/)
   assert.deepEqual(inventory(a.bot), a.original.items)
+  await command(b, 'shot menu', /Shot settings are available during a round/)
 
   for (const state of players) await command(state, 'queue ffa', /^You have been queued for FFA\.$/)
   await until(() => a.turns.length && players.every(state => state.bot.game.gameMode === 'adventure'
     && state.rows.get('ndg0')?.includes('Hole 1 / 2')), 'the FFA round starts and both clients see its sidebar', 90000)
   const active = () => players.find(state => state.name === a.turns.at(-1))
   const first = active()
-  await command(first, 'shot timing on', /timing on/)
-  first.bot.setQuickBarSlot(2)
-  await pause(250)
+  await setUpShot(first, players.find(state => state !== first))
   const before = inventory(first.bot)
   first.bot.activateItem()
   await until(() => shotBar(first.bot), 'round power meter is open')
+  const cancelledByMenu = first.messages.length
+  await windowFrom(first, () => command(first, 'shot menu'), 26, 'barrier')
+  await until(() => !shotBar(first.bot) && first.messages.slice(cancelledByMenu).some(line => cancelled.test(line)),
+    'opening Shot Setup closes the aim meter')
+  await first.bot.clickWindow(26, 0, 0)
+  await until(() => !first.bot.currentWindow, 'return to play closes the menu')
+  first.bot.activateItem()
+  await until(() => shotBar(first.bot), 'the same player can aim again')
   first.bot.swingArm('right')
   await until(() => String(shotBar(first.bot)?.title).startsWith('Release Timing:'), 'power is locked')
   const messages = first.messages.length
@@ -69,6 +105,7 @@ async function main() {
   for (const hole of [1,2]) {
     await until(() => players.every(state => state.rows.get('ndg0')?.includes('Hole '+hole+' / 2')),
       'both clients see the current hole in the same sidebar row')
+    if (hole === 2) await command(first, 'shot', /flat.*normal stance.*timing on.*preview off/)
     const finished = new Set()
     while (finished.size < players.length) {
       await until(() => active() && !finished.has(active()) && active().bot.game.gameMode === 'adventure',
@@ -97,7 +134,7 @@ async function main() {
     assert.deepEqual(inventory(state.bot), state.original.items)
     assert.equal(state.resets.length, 0, 'the sidebar retains its rows during timer and scoring updates')
   }
-  console.log('PASS: guide navigation, cancel in practice and during release, stable sidebar rows, and a complete two-client FFA round.')
+  console.log('PASS: Shot Setup, round bag, independent settings, aim cancellation, stable sidebar, and a complete two-client FFA round.')
 }
 
 main().catch(error => { console.error(error.stack); process.exitCode = 1 }).finally(() => {

@@ -10,7 +10,7 @@ public enum RoundFormat {
     ONE_DISC("one-disc", "One Disc Challenge"), DISC_ROULETTE("disc-roulette", "Disc Roulette"),
     ELIMINATION("elimination", "Elimination"), ACE_RACE("ace-race", "Ace Race"),
     CLOSEST_TO_PIN("closest-to-pin", "Closest to Pin"), ARCADE("arcade", "Arcade"), DAILY("daily", "Daily Course"),
-    WEEKLY("weekly", "Weekly Tournament");
+    WEEKLY("weekly", "Weekly Tournament"), FEATURED("featured", "Featured Challenge");
 
     private final String id;
     private final String label;
@@ -26,7 +26,7 @@ public enum RoundFormat {
     public boolean usesDoublesTeams() { return this == DOUBLES || usesPairedAttempts(); }
     public boolean usesIndividualTeams() { return !usesDoublesTeams() && this != MATCH; }
     public boolean countsForStrokeRating() { return this == FFA || this == DOUBLES; }
-    public boolean canQueueDirectly() { return this != WEEKLY; }
+    public boolean canQueueDirectly() { return this != WEEKLY && this != FEATURED; }
 
     public static RoundFormat parse(String id) {
         if (id == null) return null;
@@ -44,6 +44,7 @@ public enum RoundFormat {
             case "arcade" -> ARCADE;
             case "daily", "daily-course" -> DAILY;
             case "weekly", "weekly-tournament" -> WEEKLY;
+            case "featured" -> FEATURED;
             default -> null;
         };
     }
@@ -60,6 +61,7 @@ public enum RoundFormat {
         if (round instanceof ArcadeRound) return ARCADE;
         if (round instanceof DailyRound) return DAILY;
         if (round instanceof WeeklyTournamentRound) return WEEKLY;
+        if (round instanceof FeaturedChallengeRound) return FEATURED;
         if (round instanceof DoublesRound) return DOUBLES;
         return round instanceof FFARound ? FFA : null;
     }

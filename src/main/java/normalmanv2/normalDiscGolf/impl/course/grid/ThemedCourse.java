@@ -293,6 +293,56 @@ final class ThemedCourse {
         return hole.showcase().hint(featurePresent);
     }
 
+    MandatoryGate mandatoryGate(int index) {
+        Hole hole = hole(index);
+        GridPoint center;
+        int width;
+        if (hole.arch() != null) {
+            center = hole.arch().center();
+            width = Math.min(7, hole.arch().span() - 4);
+        } else if (hole.woodlandHole() == WoodlandHole.MOSSGATE && hole.landmarks().size() == 2) {
+            var first = hole.landmarks().get(0).position();
+            var second = hole.landmarks().get(1).position();
+            center = interpolate(first, second, .5);
+            width = 5;
+        } else return null;
+
+        int dx = Integer.signum(hole.basket().x() - hole.tee().x());
+        int dz = Integer.signum(hole.basket().z() - hole.tee().z());
+        int ground = sample(center.x(), center.z(), true).height();
+        int bottom = ground;
+        int top = ground + 8;
+        for (int offset = -width; offset <= width; offset++) {
+            int x = center.x() - dz * offset, z = center.z() + dx * offset;
+            var column = sample(x, z, true);
+            if (column.type().isHazard() || column.height() > ground + 3) return null;
+            bottom = Math.min(bottom, column.height());
+            var arch = archColumn(x, z, column.height());
+            if (arch != null) top = Math.min(top, arch.bottom() - 1);
+        }
+        if (top < ground + 5) return null;
+
+        for (int ahead = 7; ahead <= 11; ahead++) for (int offset : new int[]{3, -3, 0}) {
+            int x = center.x() + dx * ahead - dz * offset, z = center.z() + dz * ahead + dx * offset;
+            GridPoint drop = dropPad(index, x, z);
+            if (drop != null) return new MandatoryGate(center, dx, dz, width, bottom, top, drop);
+        }
+        return null;
+    }
+
+    private GridPoint dropPad(int hole, int x, int z) {
+        var target = this.hole(hole).basket();
+        if (Math.hypot(target.x() - x, target.z() - z) < 7) return null;
+        int y = sample(x, z, true).height();
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+            int px = x + dx, pz = z + dz;
+            var column = sample(px, pz, true);
+            if (holeIndexAt(px, pz) != hole || column.type().isHazard() || Math.abs(column.height() - y) > 1
+                    || nearLandmark(px, pz, 1) || archColumn(px, pz, column.height()) != null) return null;
+        }
+        return new GridPoint(x, y + 1, z);
+    }
+
     ArchColumn archColumn(int x, int z, int ground) {
         Hole hole = at(x, z);
         if (hole == null || hole.arch() == null) return null;

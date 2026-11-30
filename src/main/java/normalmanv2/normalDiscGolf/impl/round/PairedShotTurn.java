@@ -10,11 +10,16 @@ import java.util.UUID;
 
 /** The attempts for one team stroke, held until the team commits a lie. */
 final class PairedShotTurn {
-    enum Outcome { BASKET, LEGAL, HAZARD }
+    enum Outcome {
+        BASKET, LEGAL, HAZARD, MISSED_GATE;
 
-    record Attempt(UUID player, String name, Location lie, Outcome outcome, double basketDistance, RoundSpectating.Clip clip) {
+        boolean penalty() { return this == HAZARD || this == MISSED_GATE; }
+    }
+
+    record Attempt(UUID player, String name, Location lie, Outcome outcome, double basketDistance, RoundSpectating.Clip clip,
+                   boolean clearsGate) {
         Attempt(UUID player, String name, Location lie, Outcome outcome, double basketDistance) {
-            this(player, name, lie, outcome, basketDistance, null);
+            this(player, name, lie, outcome, basketDistance, null, false);
         }
         Attempt { lie = lie.clone(); }
         @Override public Location lie() { return lie.clone(); }
@@ -51,7 +56,7 @@ final class PairedShotTurn {
     }
 
     Attempt worst(Location basket) {
-        for (Attempt attempt : attempts) if (attempt.outcome() == Outcome.HAZARD) return attempt;
+        for (Attempt attempt : attempts) if (attempt.outcome().penalty()) return attempt;
         return legalLies().stream().max(Comparator.comparingDouble(attempt -> attempt.lie.distanceSquared(basket)))
                 .orElseGet(() -> attempts.get(attempts.size() - 1));
     }

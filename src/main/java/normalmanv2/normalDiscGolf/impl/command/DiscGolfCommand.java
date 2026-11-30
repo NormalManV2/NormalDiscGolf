@@ -6,6 +6,7 @@ import normalmanv2.normalDiscGolf.common.command.AbstractCommand;
 import normalmanv2.normalDiscGolf.common.invite.Invite;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
 import normalmanv2.normalDiscGolf.impl.admin.AdminSettings;
+import normalmanv2.normalDiscGolf.impl.clubhouse.PracticeTee;
 import normalmanv2.normalDiscGolf.impl.cosmetic.ScoreDecal;
 import normalmanv2.normalDiscGolf.impl.course.grid.CourseGenerationProfile;
 import normalmanv2.normalDiscGolf.impl.course.grid.CourseTerrain;
@@ -78,7 +79,7 @@ public class DiscGolfCommand extends AbstractCommand {
         }
 
         if (args[0].equalsIgnoreCase("featured")) {
-            FeaturedCoursesCommand.execute(sender, args, this::formatQueueResult);
+            FeaturedCoursesCommand.execute(sender, args, RoundQueueManager.QueueResult::message);
             return;
         }
         if (args[0].equalsIgnoreCase("admin")) {
@@ -114,11 +115,11 @@ public class DiscGolfCommand extends AbstractCommand {
             case "library" -> {
                 if (args.length >= 2 && args[1].equalsIgnoreCase("ghost"))
                     CourseRecordsCommand.ghost(player, findActiveRound(player.getUniqueId()), args);
-                else CourseLibraryCommand.execute(player, args, this::formatQueueResult);
+                else CourseLibraryCommand.execute(player, args, RoundQueueManager.QueueResult::message);
             }
             case "practice" -> practice(player, args);
             case "guide" -> PlayGuide.open(player);
-            case "course" -> CourseCommand.execute(player, args, this::formatQueueResult);
+            case "course" -> CourseCommand.execute(player, args, RoundQueueManager.QueueResult::message);
             case "daily" -> {
                 if (args.length == 2 && args[1].equalsIgnoreCase("play")) this.queuePlayer(player, new String[]{"queue", "daily"});
                 else if (args.length >= 2 && args[1].equalsIgnoreCase("ghost"))
@@ -134,7 +135,7 @@ public class DiscGolfCommand extends AbstractCommand {
             case "cancel" -> this.cancelRound(player);
             case "camera", "replay" -> this.spectating(player, args);
             case "skip" -> {
-                RoundPresentation.cancel(player);
+                RoundPresentation.skip(player);
                 if (findActiveRound(player.getUniqueId()) instanceof RoundImpl round)
                     round.play().spectating().skip(player.getUniqueId());
             }
@@ -157,7 +158,8 @@ public class DiscGolfCommand extends AbstractCommand {
                         player.sendMessage(ChatColor.RED + "Wait for the instant replay to finish.");
                         break;
                     }
-                    RoundPresentation.cancel(player);
+                    RoundPresentation.skip(player);
+                    if (impl.isOver()) break;
                     var lie = impl.play().lie(impl.play().team(player.getUniqueId()));
                     if (lie != null) player.teleport(lie);
                 }
@@ -187,13 +189,22 @@ public class DiscGolfCommand extends AbstractCommand {
         if (args.length == 2 && args[0].equalsIgnoreCase("library")) return matching(args[1], List.of("code", "ghost"));
         if (args.length == 3 && args[0].equalsIgnoreCase("library") && args[1].equalsIgnoreCase("ghost"))
             return matching(args[2], List.of("on", "off", "play", "compare"));
-        if (args.length == 2 && args[0].equalsIgnoreCase("featured") && sender.hasPermission(FeaturedCoursesMenu.MANAGE_PERMISSION))
-            return matching(args[1], List.of("pin", "unpin"));
+        if (args.length >= 2 && args[0].equalsIgnoreCase("featured")) {
+            if (args.length == 2) return matching(args[1], sender.hasPermission(FeaturedCoursesMenu.MANAGE_PERMISSION)
+                    ? List.of("challenge", "pin", "unpin") : List.of("challenge"));
+            if (args[1].equalsIgnoreCase("challenge")) {
+                if (args.length == 3) return matching(args[2], List.of("play", "records", "archive", "ghost"));
+                if (args.length == 4 && args[2].equalsIgnoreCase("ghost"))
+                    return matching(args[3], List.of("on", "off", "play", "compare"));
+            }
+        }
         if (args.length == 2 && List.of("score", "scorecard", "summary").contains(args[0].toLowerCase(Locale.ROOT)))
             return matching(args[1], List.of("text"));
         if (args.length >= 2 && args[0].equalsIgnoreCase("practice")) {
-            if (args.length == 2) return matching(args[1], List.of("tee", "leave"));
-            if (args.length == 3 && args[1].equalsIgnoreCase("tee")) return matching(args[2], List.of("4", "8", "12"));
+            if (args.length == 2) return matching(args[1], List.of("tee", "repeat", "compare", "leave"));
+            if (args.length == 3 && args[1].equalsIgnoreCase("tee")) return matching(args[2],
+                    Arrays.stream(PracticeTee.values()).filter(NDGManager.getInstance().getClubhouse()::available)
+                            .map(PracticeTee::id).toList());
         }
         if (args.length >= 2 && args[0].equalsIgnoreCase("shot"))
             return matching(args[args.length - 1], ShotCommand.complete(args));
@@ -307,7 +318,7 @@ public class DiscGolfCommand extends AbstractCommand {
     private void queuePlayer(Player player, String[] args) {
         RoundFormat selected = args.length >= 2 ? RoundFormat.parse(args[1]) : RoundFormat.FFA;
         if (selected == null) {
-            player.sendMessage(ChatColor.RED + formatQueueResult(RoundQueueManager.QueueResult.INVALID_FORMAT));
+            player.sendMessage(ChatColor.RED + RoundQueueManager.QueueResult.INVALID_FORMAT.message());
             return;
         }
         if (!selected.canQueueDirectly()) {
@@ -318,7 +329,7 @@ public class DiscGolfCommand extends AbstractCommand {
         String lobby = args.length >= 3 ? args[2] : null;
         CourseTerrain terrain = args.length >= 4 ? CourseTerrain.parse(args[3]) : null;
         if (args.length > 5 || args.length >= 4 && (!"new".equalsIgnoreCase(lobby) || terrain == null)) {
-            player.sendMessage(ChatColor.RED + formatQueueResult(RoundQueueManager.QueueResult.TERRAIN_UNAVAILABLE));
+            player.sendMessage(ChatColor.RED + RoundQueueManager.QueueResult.TERRAIN_UNAVAILABLE.message());
             return;
         }
         String preset = args.length == 5 ? args[4] : null;
@@ -337,7 +348,7 @@ public class DiscGolfCommand extends AbstractCommand {
         }
 
         Optional<String> queuedFormat = queueManager.getQueuedRoundFormat(player.getUniqueId());
-        if (queuedFormat.map(RoundFormat::parse).orElse(null) == selected) {
+        if (lobby == null && queuedFormat.map(RoundFormat::parse).orElse(null) == selected) {
             player.sendMessage(ChatColor.YELLOW + "You are already queued for " + this.displayFormat(roundFormat) + ".");
             return;
         }
@@ -468,6 +479,8 @@ public class DiscGolfCommand extends AbstractCommand {
             if (activeRound instanceof normalmanv2.normalDiscGolf.impl.round.RoundImpl round)
                 player.sendMessage(ChatColor.AQUA + round.play().courseEvents().current().status());
             if (activeRound.getCourse() instanceof normalmanv2.normalDiscGolf.impl.course.CourseImpl course) {
+                if (activeRound instanceof normalmanv2.normalDiscGolf.impl.round.FeaturedChallengeRound featured)
+                    player.sendMessage(ChatColor.GOLD + featured.definition().description());
                 player.sendMessage(ChatColor.AQUA + (activeRound instanceof DailyRound daily ? daily.definition().description() : course.generationInfo()));
                 player.sendMessage(ChatColor.GRAY + "Layout: " + course.holeName(activeRound.getCurrentHole()));
             }
@@ -493,10 +506,13 @@ public class DiscGolfCommand extends AbstractCommand {
             player.sendMessage(ChatColor.YELLOW + "You are queued for custom course " + custom.get().name() + ".");
             return;
         }
-        Optional<String> queuedFormat = queue.getQueuedRoundFormat(player.getUniqueId());
-
-        if (queuedFormat.isPresent()) {
-            player.sendMessage(ChatColor.YELLOW + "You are queued for " + this.displayFormat(queuedFormat.get()) + ".");
+        GameRound queued = queue.getQueuedRound(player.getUniqueId()).orElse(null);
+        if (queued != null) {
+            var format = RoundFormat.of(queued);
+            player.sendMessage(ChatColor.YELLOW + "You are queued for " + (format == null ? "FFA" : format.label()) + ".");
+            if (queued.getCourse() instanceof normalmanv2.normalDiscGolf.impl.course.CourseImpl course)
+                player.sendMessage(ChatColor.AQUA + course.generationInfo());
+            player.sendMessage(ChatColor.GRAY + "Lobby: " + queued.getId());
             return;
         }
 
@@ -509,9 +525,11 @@ public class DiscGolfCommand extends AbstractCommand {
         else if (args.length == 2 && args[1].equalsIgnoreCase("leave")) {
             boolean left = clubhouse.leavePractice(player.getUniqueId());
             player.sendMessage(ChatColor.GRAY + (left ? "Practice ended." : "Choose a trial disc with /ndg practice."));
-        } else if (args.length == 3 && args[1].equalsIgnoreCase("tee") && List.of("4", "8", "12").contains(args[2])) {
-            clubhouse.takeTee(player, Integer.parseInt(args[2]));
-        } else player.sendMessage(ChatColor.YELLOW + "Use /ndg practice, /ndg practice tee <4|8|12>, or /ndg practice leave.");
+        } else if (args.length == 2 && args[1].equalsIgnoreCase("repeat")) clubhouse.repeat(player);
+        else if (args.length == 2 && args[1].equalsIgnoreCase("compare")) clubhouse.compare(player);
+        else if (args.length == 3 && args[1].equalsIgnoreCase("tee") && PracticeTee.parse(args[2]) != null)
+            clubhouse.takeTee(player, PracticeTee.parse(args[2]));
+        else player.sendMessage(ChatColor.YELLOW + "Use /ndg practice [tee <4|8|12|drive|gap>|repeat|compare|leave].");
     }
 
     private static boolean textView(String[] args) {
@@ -823,7 +841,7 @@ public class DiscGolfCommand extends AbstractCommand {
             return;
         }
 
-        player.sendMessage(ChatColor.RED + this.formatQueueResult(result));
+        player.sendMessage(ChatColor.RED + result.message());
     }
 
     private void cancelRound(Player player) {
@@ -959,7 +977,8 @@ public class DiscGolfCommand extends AbstractCommand {
         sender.sendMessage(ChatColor.GRAY + "/ndg clubhouse [visit] - Open the clubhouse menu or visit near spawn.");
         sender.sendMessage(ChatColor.GRAY + "/ndg library [code <code>] - Browse your saved courses or preview a shared layout.");
         sender.sendMessage(ChatColor.GRAY + "/ndg featured - Browse the clubhouse's featured layouts.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg practice [tee 4|8|12|leave] - Try discs between rounds.");
+        sender.sendMessage(ChatColor.GRAY + "/ndg featured challenge - Play the weekly layout and view standings.");
+        sender.sendMessage(ChatColor.GRAY + "/ndg practice [tee <4|8|12|drive|gap>|repeat|compare|leave] - Try discs between rounds.");
         sender.sendMessage(ChatColor.GRAY + "/ndg course - Build, list, or play saved custom courses.");
         sender.sendMessage(ChatColor.GRAY + "/ndg daily - See today's leaderboard or use /ndg daily play.");
         sender.sendMessage(ChatColor.GRAY + "/ndg daily ghost [on|off|compare] - View your Daily best during a round.");
@@ -1003,26 +1022,6 @@ public class DiscGolfCommand extends AbstractCommand {
 
     private String queueFormats(String separator) {
         return String.join(separator, Arrays.stream(RoundFormat.values()).filter(RoundFormat::canQueueDirectly).map(RoundFormat::id).toList());
-    }
-
-    private String formatQueueResult(RoundQueueManager.QueueResult result) {
-        return switch (result) {
-            case INVALID_FORMAT -> "Unknown round format. Available formats: " + queueFormats(", ") + ".";
-            case RESOURCE_PACK_REQUIRED -> "A party member must finish loading the server resource pack.";
-            case PLAYER_DATA_MISSING -> "A party member is missing player data. Have them rejoin and try again.";
-            case PLAYER_OFFLINE -> "All party members must be online before queueing.";
-            case PLAYER_IN_ACTIVE_ROUND -> "A party member is already in an active or preparing round.";
-            case PLAYER_ALREADY_QUEUED -> "A party member is already queued.";
-            case DIVISION_MISMATCH -> "All party members must be in the same division to queue together.";
-            case PARTY_TOO_LARGE -> "That party is too large for this round format.";
-            case ROUND_FULL -> "No queued round has enough space for your party yet.";
-            case CUSTOM_COURSE_BUSY -> "A round is already using that course.";
-            case DAILY_UNAVAILABLE -> "The Daily Course is currently unavailable.";
-            case LOBBY_UNAVAILABLE -> "That lobby has already started or closed. Choose an open lobby.";
-            case TERRAIN_UNAVAILABLE -> "That terrain is unavailable for this mode or course preset.";
-            case PRESET_UNAVAILABLE -> "That course preset is unavailable. Choose a preset from the lobby menu.";
-            case SUCCESS -> "Queued.";
-        };
     }
 
     private List<String> matching(String prefix, List<String> options) {

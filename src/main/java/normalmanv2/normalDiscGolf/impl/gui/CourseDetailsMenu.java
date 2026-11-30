@@ -127,13 +127,18 @@ public final class CourseDetailsMenu extends InventoryGUI {
     }
 
     static List<String> courseLore(CourseLibraryEntry entry) {
+        var lore = layoutLore(entry);
+        lore.add(ChatColor.WHITE + entry.course().replayFormat().label() + " • Unrated");
+        return lore;
+    }
+
+    static List<String> layoutLore(CourseLibraryEntry entry) {
         var course = entry.course();
         var lore = new ArrayList<String>();
         if (entry.name() != null) lore.add(ChatColor.GRAY + course.label());
         lore.add(ChatColor.GRAY + "Seed " + course.seed() + " • Par " + course.par()
                 + (course.difficulty() == 0 ? "" : " • Difficulty " + course.difficulty() + "/100"));
         if (course.preset() != null) lore.add(ChatColor.GRAY + "Preset " + course.preset());
-        lore.add(ChatColor.WHITE + course.replayFormat().label() + " • Unrated");
         return lore;
     }
 }

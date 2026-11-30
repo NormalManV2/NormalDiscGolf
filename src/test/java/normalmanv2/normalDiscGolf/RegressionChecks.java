@@ -18,6 +18,7 @@ import normalmanv2.normalDiscGolf.impl.course.grid.CourseGenerationProfile;
 import normalmanv2.normalDiscGolf.impl.course.grid.CourseGenerationSettings;
 import normalmanv2.normalDiscGolf.impl.course.grid.CourseTerrain;
 import normalmanv2.normalDiscGolf.impl.course.grid.HoleArchetype;
+import normalmanv2.normalDiscGolf.impl.course.grid.MandatoryGate.Crossing;
 import normalmanv2.normalDiscGolf.impl.course.grid.WoodlandHole;
 import normalmanv2.normalDiscGolf.impl.course.event.CourseEvent;
 import normalmanv2.normalDiscGolf.impl.course.event.CourseEventSettings;
@@ -43,6 +44,7 @@ import normalmanv2.normalDiscGolf.impl.course.CourseImpl;
 import normalmanv2.normalDiscGolf.impl.course.library.CourseLibraryEntry;
 import normalmanv2.normalDiscGolf.impl.course.library.CourseLibraryStore.PinResult;
 import normalmanv2.normalDiscGolf.impl.course.library.CourseRecords;
+import normalmanv2.normalDiscGolf.impl.course.library.FeaturedChallenge;
 import normalmanv2.normalDiscGolf.impl.course.library.FileCourseLibraryStore;
 import normalmanv2.normalDiscGolf.impl.course.library.SavedCourse;
 import normalmanv2.normalDiscGolf.impl.disc.GroundPhysics;
@@ -89,7 +91,9 @@ public final class RegressionChecks {
         checkSelectableCourseProfiles();
         checkCourseLibrary();
         checkCourseRecords();
+        checkFeaturedChallenge();
         checkThemedCourses();
+        checkMandatoryRoutes();
         checkWoodlandLandmarks();
         checkDesertAndSkyLayouts();
         checkMountainIslandNetherLayouts();
@@ -625,6 +629,78 @@ public final class RegressionChecks {
         }
     }
 
+    private static void checkFeaturedChallenge() throws java.io.IOException {
+        var directory = java.nio.file.Files.createTempDirectory("ndg-featured-challenge-");
+        try {
+            var library = new FileCourseLibraryStore(directory, java.util.logging.Logger.getAnonymousLogger());
+            var owner = UUID.randomUUID();
+            var recipes = new ArrayList<SavedCourse>();
+            for (long seed : List.of(41L, 42L)) {
+                var grid = new CourseGrid(23, 9, List.of(TileTypes.values()), 1, seed);
+                grid.generate(Division.JUNIOR);
+                var course = SavedCourse.capture(new CourseImpl(Division.JUNIOR, grid, "featured-" + seed), RoundFormat.FFA);
+                library.save(owner, new CourseLibraryEntry(course, "Course " + seed));
+                recipes.add(course);
+            }
+            java.util.function.Function<String, FeaturedChallenge> at = instant -> new FeaturedChallenge(
+                    directory.resolve("challenges"), library,
+                    java.time.Clock.fixed(java.time.Instant.parse(instant), java.time.ZoneOffset.UTC));
+            var challenges = at.apply("2026-11-29T23:59:59Z");
+            check(challenges.current() == null, "the challenge needs a pinned course");
+            var codes = new HashMap<UUID, String>();
+            for (var recipe : recipes) {
+                String code = library.share(owner, recipe.id()).orElseThrow();
+                library.pin(code);
+                codes.put(recipe.id(), code);
+            }
+            var first = challenges.current();
+            check(first.week().equals(java.time.LocalDate.parse("2026-11-23")) && challenges.isCurrentWeek(first.week()),
+                    "the week remains open for retries until Monday UTC");
+            check(challenges.archivedWeeks().isEmpty() && challenges.archived(first.week()).isEmpty(),
+                    "the archive excludes the live week");
+            library.rename(owner, first.course().id(), "Renamed");
+            library.unpin(codes.get(first.course().id()));
+            check(at.apply("2026-11-29T23:59:59Z").current().equals(first),
+                    "a selected layout and title survive shelf edits and restart");
+            library.pin(codes.get(first.course().id()));
+
+            var player = UUID.randomUUID();
+            var best = new StrokeStandings.Entry(player, "Player", 1, 1 - first.course().par());
+            var ghost = new FlightGhost(List.of(new FlightGhost.Hole(1, List.of(
+                    List.of(FlightGhost.Point.at(56, 66, 56), FlightGhost.Point.at(88, 67, 72))))));
+            challenges.personalBests().submit(first.course(), List.of(best));
+            check(challenges.personalBests().saveGhost(first.course(), best, ghost), "the challenge stores a personal ghost");
+
+            var nextWeek = at.apply("2026-11-30T00:00:00Z");
+            var second = nextWeek.current();
+            check(!second.course().layoutId().equals(first.course().layoutId()), "the next pinned layout rotates at midnight UTC");
+            check(!nextWeek.isCurrentWeek(first.week()) && nextWeek.isCurrentWeek(second.week()),
+                    "the previous week's summary can no longer retry its layout");
+            check(nextWeek.archived(first.week()).orElseThrow().equals(first)
+                            && nextWeek.archived(first.week().plusDays(1)).isEmpty(),
+                    "the archive displays the frozen layout and accepts only past Monday dates");
+            nextWeek.leaderboard(first).submit(first.course(), List.of(best));
+            check(nextWeek.leaderboard(first).scores(first.course()).get(player).equals(best)
+                            && nextWeek.leaderboard(second).scores(second.course()).isEmpty(),
+                    "a late card belongs to the week it started");
+            var later = at.apply("2026-12-07T00:00:00Z");
+            var returned = later.current();
+            check(returned.course().layoutId().equals(first.course().layoutId())
+                            && later.leaderboard(returned).scores(returned.course()).isEmpty()
+                            && later.personalBests().ghost(returned.course(), best).equals(ghost),
+                    "a returning layout starts a new leaderboard and keeps personal ghosts");
+            check(later.archivedWeeks().equals(List.of(second.week(), first.week())),
+                    "past weeks appear newest first");
+            check(later.personalBest(returned, player).equals(new FeaturedChallenge.PersonalBest(best, true))
+                            && later.personalBest(returned, owner).equals(new FeaturedChallenge.PersonalBest(null, false)),
+                    "ghost readiness follows the layout and belongs to its owner");
+        } finally {
+            try (var paths = java.nio.file.Files.walk(directory)) {
+                for (var path : paths.sorted(Comparator.reverseOrder()).toList()) java.nio.file.Files.deleteIfExists(path);
+            }
+        }
+    }
+
     private static void checkDataBackups() throws java.io.IOException {
         var directory = java.nio.file.Files.createTempDirectory("ndg-backups-check-");
         try {
@@ -794,6 +870,41 @@ public final class RegressionChecks {
                         && CourseGenerationProfile.selectable(config, "ridge-event.terrain") == null
                         && CourseGenerationProfile.serverDefault(config).holes() == 4,
                 "a private preset can still supply the server default and nested paths are not profile IDs");
+    }
+
+    private static void checkMandatoryRoutes() {
+        for (var terrain : List.of(CourseTerrain.WOODLAND, CourseTerrain.DESERT)) {
+            var settings = new CourseGenerationSettings(terrain, 0, 20, .5, 0, List.of(HoleArchetype.GAP_SHOT));
+            var grid = new CourseGrid(23, 9, List.of(TileTypes.values()), 1, 41, CourseGrid.Layout.PARKLAND, settings, true);
+            var legacy = new CourseGrid(23, 9, List.of(TileTypes.values()), 1, 41, CourseGrid.Layout.PARKLAND, settings);
+            var shortGrid = new CourseGrid(23, 9, List.of(TileTypes.values()), 1, 41, CourseGrid.Layout.SHORT, settings, true);
+            for (var candidate : List.of(grid, legacy, shortGrid)) candidate.generate(Division.JUNIOR);
+            var gate = grid.mandatoryGate(0);
+            check(gate != null && legacy.mandatoryGate(0) == null && shortGrid.mandatoryGate(0) == null,
+                    "mandatory routes are seeded on supported holes and leave legacy and short courses alone");
+            var opening = new Location(null, gate.center().x() + .5, gate.top() - 2, gate.center().z() + .5);
+            var before = opening.clone().add(-gate.forwardX() * 3, 0, -gate.forwardZ() * 3);
+            var after = opening.clone().add(gate.forwardX() * 2, 0, gate.forwardZ() * 2);
+            check(gate.crossing(before, after) == Crossing.PASSED && gate.crossing(after, before) == Crossing.NONE
+                            && gate.crossing(before, opening) == Crossing.NONE,
+                    "only a forward crossing through the opening clears the gate");
+            check(gate.crossing(before.clone().add(0, 3, 0), after.clone().add(0, 3, 0)) == Crossing.MISSED,
+                    "an over-the-top trajectory misses the gate");
+            var offset = new Vector(-gate.forwardZ(), 0, gate.forwardX()).multiply(gate.postOffset() + 1);
+            check(gate.crossing(before.clone().add(offset), after.clone().add(offset)) == Crossing.MISSED,
+                    "a trajectory outside either gatepost misses the gate");
+            var zone = gate.dropLie(null);
+            check(gate.side(zone.getX(), zone.getZ()) > 0 && grid.protectedLane(zone.getX(), zone.getZ())
+                            && !grid.surfaceType(zone.getBlockX(), zone.getBlockZ()).isHazard(),
+                    "the drop zone is playable, protected, and on the basket side");
+            var modern = SavedCourse.capture(new CourseImpl(Division.JUNIOR, grid, "gate"), RoundFormat.FFA);
+            var old = SavedCourse.capture(new CourseImpl(Division.JUNIOR, legacy, "legacy"), RoundFormat.FFA);
+            var replay = modern.instantiate(Division.JUNIOR, "replay").grid();
+            replay.generate(Division.JUNIOR);
+            check(modern.mandatoryRoutes() && !old.mandatoryRoutes() && !modern.layoutId().equals(old.layoutId())
+                            && gate.equals(replay.mandatoryGate(0)),
+                    "saved gates replay deterministically with a separate layout ID");
+        }
     }
 
     private static void checkThemedCourses() {
@@ -1097,6 +1208,13 @@ public final class RegressionChecks {
         check(DiscTrajectory.launchSpeed(disc, skills, 1, true)
                 < DiscTrajectory.launchSpeed(disc, skills, 1, false), "putts have a slower power range");
         var wind = HoleWind.forHole(41, 0);
+        var south = new HoleWind(0, 2, 0);
+        check(south.relativeDirection(0).equals("tailwind") && south.relativeDirection(180).equals("headwind")
+                        && south.relativeDirection(-90).equals("left-to-right crosswind")
+                        && south.relativeDirection(450).equals("right-to-left crosswind")
+                        && HoleWind.CALM.relativeDirection(180).equals("calm")
+                        && HoleWind.thunderstorm(41, 0, 1).relativeDirection(0).startsWith("shifting "),
+                "wind reads relative to Minecraft yaw, wraps correctly, and identifies calm and shifting wind");
         check(wind.equals(HoleWind.forHole(41, 0)) && !wind.equals(HoleWind.forHole(41, 1)),
                 "hole conditions repeat for the same seed and hole");
         var windShot = new Vector();

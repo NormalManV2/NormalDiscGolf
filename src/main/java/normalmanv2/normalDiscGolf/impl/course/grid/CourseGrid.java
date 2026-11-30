@@ -24,6 +24,8 @@ public class CourseGrid {
     private final int numHoles;
     private final Layout courseLayout;
     private final CourseGenerationSettings terrainSettings;
+    private final boolean generateMandatoryRoutes;
+    private final Map<Integer, MandatoryGate> mandatoryGates = new HashMap<>();
     private ThemedCourse themed;
     private final Map<Integer, GridPoint> teeLocations;
     private final Map<Integer, GridPoint> holeLocations;
@@ -69,6 +71,11 @@ public class CourseGrid {
 
     public CourseGrid(int width, int depth, List<TileTypes> tileTypes, int numHoles, long seed,
                       Layout layout, CourseGenerationSettings terrainSettings) {
+        this(width, depth, tileTypes, numHoles, seed, layout, terrainSettings, false);
+    }
+
+    public CourseGrid(int width, int depth, List<TileTypes> tileTypes, int numHoles, long seed,
+                      Layout layout, CourseGenerationSettings terrainSettings, boolean mandatoryRoutes) {
         if (width <= 0) throw new IllegalArgumentException("Course grid width must be greater than zero");
         if (depth <= 0) throw new IllegalArgumentException("Course grid depth must be greater than zero");
         if (numHoles <= 0) throw new IllegalArgumentException("Course hole count must be greater than zero");
@@ -83,6 +90,7 @@ public class CourseGrid {
         this.numHoles = numHoles;
         this.courseLayout = Objects.requireNonNull(layout);
         this.terrainSettings = Objects.requireNonNull(terrainSettings);
+        this.generateMandatoryRoutes = mandatoryRoutes;
         this.teeLocations = new HashMap<>();
         this.holeLocations = new HashMap<>();
         this.holePars = new HashMap<>();
@@ -153,6 +161,10 @@ public class CourseGrid {
         themed = new ThemedCourse(terrainSettings, seed, numHoles, courseLayout);
         for (int i = 0; i < numHoles; i++) {
             var hole = themed.hole(i);
+            if (generateMandatoryRoutes) {
+                var gate = themed.mandatoryGate(i);
+                if (gate != null) mandatoryGates.put(i, gate);
+            }
             var tee = new GridPoint(hole.tee().x(), hole.teeY() + 1, hole.tee().z());
             var basket = new GridPoint(hole.basket().x(), hole.basketY() + 1, hole.basket().z());
             teeLocations.put(i, tee);
@@ -687,6 +699,8 @@ public class CourseGrid {
     public Layout layout() { return courseLayout; }
     public List<TileTypes> tileTypes() { return tileTypes; }
     public boolean isThemed() { return themed != null; }
+    public boolean hasMandatoryRoutes() { return !mandatoryGates.isEmpty(); }
+    public MandatoryGate mandatoryGate(int hole) { return mandatoryGates.get(hole); }
     public int difficultyRating() { return themed == null ? 0 : themed.difficulty(); }
 
     public TerrainColumn terrainColumn(int x, int z) {
@@ -781,7 +795,16 @@ public class CourseGrid {
         return Math.hypot(x - ax - t * dx, z - az - t * dz);
     }
     public boolean protectedLane(double x, double z) {
-        if (themed != null) return themed.protectedLane((int)Math.floor(x), (int)Math.floor(z));
+        if (themed != null) {
+            int px = (int)Math.floor(x), pz = (int)Math.floor(z);
+            if (themed.protectedLane(px, pz)) return true;
+            for (var gate : mandatoryGates.values()) {
+                if (Math.abs(px - gate.dropZone().x()) <= 2 && Math.abs(pz - gate.dropZone().z()) <= 2) return true;
+                double across = -(px - gate.center().x()) * gate.forwardZ() + (pz - gate.center().z()) * gate.forwardX();
+                if (Math.abs(gate.side(px + .5, pz + .5)) <= 3 && Math.abs(across) <= gate.postOffset() + 1) return true;
+            }
+            return false;
+        }
         if (routeDistance(x, z) < 7) return true;
         return java.util.stream.Stream.concat(teeLocations.values().stream(), holeLocations.values().stream())
                 .anyMatch(p -> Math.hypot(x - p.x(), z - p.z()) < 8);

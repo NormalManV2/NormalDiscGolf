@@ -26,6 +26,7 @@ import normalmanv2.normalDiscGolf.impl.disc.GroundPhysics;
 import normalmanv2.normalDiscGolf.impl.disc.GroundPhysics.Impact;
 import normalmanv2.normalDiscGolf.impl.disc.GroundPhysics.Motion;
 import normalmanv2.normalDiscGolf.impl.disc.ShotSetup.Stance;
+import normalmanv2.normalDiscGolf.impl.disc.ThrowFeedback.Release;
 import normalmanv2.normalDiscGolf.impl.cosmetic.ScoreDecal;
 import normalmanv2.normalDiscGolf.api.disc.DiscType;
 import normalmanv2.normalDiscGolf.api.round.lifecycle.RoundResult;
@@ -49,6 +50,10 @@ import java.util.zip.*;
 
 public final class ServerSmokeChecks extends JavaPlugin {
     @Override public void onEnable() {
+        if (Files.isRegularFile(TeeTeleportGuard.MODE_FILE)) {
+            getServer().getPluginManager().registerEvents(new TeeTeleportGuard(), this);
+            return;
+        }
         Bukkit.getScheduler().runTaskLater(this, () -> {
             try { verify(); getLogger().info("NDG_SMOKE_PASS"); }
             catch(Throwable failure) { getLogger().log(java.util.logging.Level.SEVERE,"NDG_SMOKE_FAIL",failure); }
@@ -101,7 +106,8 @@ public final class ServerSmokeChecks extends JavaPlugin {
         check(round.getTeams().size()==2,"FFA party members have independent scorecards");
         var doubles=(RoundImpl)manager.getRoundHandler().createRound("doubles",course,"ndg_smoke_"+UUID.randomUUID(),new DefaultRoundSettings(4,RoundType.RECREATIONAL,Division.JUNIOR,false));
         queue.addRoundToQueue(doubles);
-        check(commit.invoke(queue,doubles,players,"doubles")==RoundQueueManager.QueueResult.SUCCESS,"doubles party commit");
+        List<UUID> doublesPlayers = List.of(UUID.randomUUID(), UUID.randomUUID());
+        check(commit.invoke(queue,doubles,doublesPlayers,"doubles")==RoundQueueManager.QueueResult.SUCCESS,"doubles party commit");
         check(doubles.getTeams().size()==1 && doubles.getTeams().getFirst().isFull(),"doubles party stays on one team");
         var startRound=RoundQueueManager.class.getDeclaredMethod("shouldStartRound",GameRound.class);startRound.setAccessible(true);
         check(!(boolean)startRound.invoke(queue,doubles),"one doubles team waits for opposition");
@@ -406,12 +412,13 @@ public final class ServerSmokeChecks extends JavaPlugin {
                 default -> method.getReturnType()==boolean.class?false:method.getReturnType()==int.class?0:null;
             };
         });
-        check(round.play().validate(player)==null,"selected thrower can throw from lie");
+        String validation = round.play().validate(player);
+        check(validation == null, "selected thrower can throw from lie: " + validation);
         location.set(location.get().clone().add(10,0,0));
         check(round.play().validate(player)!=null,"walking away from lie rejects throw");
         location.set(round.getCourse().tee(world,0));
-        check(round.play().beginShot(player),"shot accepted at lie");
-        check(!round.play().beginShot(player),"overlapping shot rejected");
+        check(round.play().beginShot(player, Release.UNTIMED),"shot accepted at lie");
+        check(!round.play().beginShot(player, Release.UNTIMED),"overlapping shot rejected");
         round.getScoreCardByTeam(team).trackStroke();
         if(doubles) {
             var splash = new DiscTrajectory.Step(location.get().clone().add(1, 0, 0), true, false, true,
@@ -550,7 +557,7 @@ public final class ServerSmokeChecks extends JavaPlugin {
         oneDisc.play().startHole();
         var team = oneDisc.play().currentTeam();
         var player = bestShotPlayer(team.getOwner(), oneDisc.play().lie(team));
-        check(!oneDisc.play().beginShot(player) && oneDisc.play().throwableDiscs(first).isEmpty(),
+        check(!oneDisc.play().beginShot(player, Release.UNTIMED) && oneDisc.play().throwableDiscs(first).isEmpty(),
                 "an active player cannot throw before choosing a disc");
         check(!oneDisc.play().lockDisc(first, DiscModel.STARTER_MIDRANGE)
                 && !oneDisc.play().lockDisc(UUID.randomUUID(), DiscModel.STARTER_DRIVER),
@@ -560,7 +567,7 @@ public final class ServerSmokeChecks extends JavaPlugin {
         check(!oneDisc.play().lockDisc(first, DiscModel.TAILWIND)
                 && !oneDisc.play().lockDisc(first, DiscModel.STARTER_PUTTER),
                 "a second choice cannot overwrite the lock, even for a disc of the same type");
-        check(oneDisc.play().beginShot(player), "choosing allows the normal shot flow");
+        check(oneDisc.play().beginShot(player, Release.UNTIMED), "choosing allows the normal shot flow");
         oneDisc.play().failedShot();
         oneDisc.getRoundTurnManager().advanceHole();
         oneDisc.play().startHole();
@@ -721,16 +728,16 @@ public final class ServerSmokeChecks extends JavaPlugin {
 
         var first = race.play().currentTeam();
         var thrower = bestShotPlayer(first.getOwner(), race.play().lie(first));
-        check(race.play().beginShot(thrower), "closest-to-pin allows the initial throw");
+        check(race.play().beginShot(thrower, Release.UNTIMED), "closest-to-pin allows the initial throw");
         race.getScoreCardByTeam(first).trackStroke();
         race.play().resolve(thrower, basket.clone().add(3, 1, 4), false);
         check(race.total(first).equals(new ClosestToPinRound.Total(0, 50)) && race.hasFinishedHole(first),
                 "closest-to-pin scores the exact horizontal landing without snapping to a lie");
-        check(!race.play().beginShot(thrower), "closest-to-pin rejects a second attempt");
+        check(!race.play().beginShot(thrower, Release.UNTIMED), "closest-to-pin rejects a second attempt");
 
         var second = race.play().currentTeam();
         var hazardThrower = bestShotPlayer(second.getOwner(), race.play().lie(second));
-        check(race.play().beginShot(hazardThrower), "the next player receives an attempt");
+        check(race.play().beginShot(hazardThrower, Release.UNTIMED), "the next player receives an attempt");
         race.getScoreCardByTeam(second).trackStroke();
         var impact = new DiscTrajectory.Step(basket, true, false, true, Motion.AIR, Impact.NONE);
         race.play().resolve(hazardThrower, impact, null, null, Stance.NORMAL);
@@ -930,7 +937,7 @@ public final class ServerSmokeChecks extends JavaPlugin {
         Location lie = play.lie(team);
         check(lie.getWorld() == world, "best shot remains in its course world");
         var player = bestShotPlayer(play.thrower(team), lie);
-        check(play.beginShot(player), "best shot attempt starts from the recorded lie");
+        check(play.beginShot(player, Release.UNTIMED), "best shot attempt starts from the recorded lie");
         var flight = new DiscTrajectory.Step(landing, true, goal, hazard, Motion.AIR, Impact.NONE);
         play.resolve(player, flight, null, null, false);
     }
@@ -966,7 +973,7 @@ public final class ServerSmokeChecks extends JavaPlugin {
                 case "equals" -> proxy==args[0];
                 default -> method.getReturnType()==boolean.class?false:method.getReturnType()==int.class?0:null;
             });
-            check(round.play().beginShot(player),"next hole accepts throw");
+            check(round.play().beginShot(player, Release.UNTIMED),"next hole accepts throw");
             round.getScoreCardByTeam(team).trackStroke();
             round.play().resolve(player,round.getCourse().basket(world,round.getCurrentHole()),true);
         }

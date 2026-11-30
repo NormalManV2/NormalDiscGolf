@@ -10,11 +10,14 @@ import normalmanv2.normalDiscGolf.impl.course.event.RoundCourseEvents;
 import normalmanv2.normalDiscGolf.impl.course.custom.CustomCourse;
 import normalmanv2.normalDiscGolf.impl.course.custom.CustomHoleMarkers;
 import normalmanv2.normalDiscGolf.impl.course.tile.TileTypes;
+import normalmanv2.normalDiscGolf.impl.course.grid.MandatoryGate;
 import normalmanv2.normalDiscGolf.impl.disc.DiscModel;
 import normalmanv2.normalDiscGolf.impl.disc.DiscTrajectory;
 import normalmanv2.normalDiscGolf.impl.disc.HoleWind;
 import normalmanv2.normalDiscGolf.impl.disc.ShotSetup;
 import normalmanv2.normalDiscGolf.impl.disc.ShotSetup.Stance;
+import normalmanv2.normalDiscGolf.impl.disc.ThrowFeedback;
+import normalmanv2.normalDiscGolf.impl.disc.ThrowFeedback.Release;
 import normalmanv2.normalDiscGolf.impl.event.GoalScoreEvent;
 import normalmanv2.normalDiscGolf.impl.listener.RoundPlayerListener;
 import normalmanv2.normalDiscGolf.impl.manager.flight.DiscFlightManager;
@@ -51,13 +54,17 @@ public final class RoundPlayState {
     private final Map<UUID, RoundAnalytics> analytics = new HashMap<>();
     private HoleWind wind = HoleWind.CALM;
     private Shot shot;
+    private MandatoryGate mandatoryGate;
+    private MandatoryGate.Crossing gateCrossing = MandatoryGate.Crossing.NONE;
+    private final Set<Team> clearedGate = new HashSet<>();
     private PairedShotTurn pairedShotTurn;
     private BukkitTask basketCelebration;
     private long deadline;
     private int hole = -1;
     private HoleFlyover flyover;
     private final RoundHud hud;
-    public record Shot(UUID player, int hole, Team team, Location origin, Location release, PracticeContext practice) {}
+    public record Shot(UUID player, int hole, Team team, Location origin, Location release, PracticeContext practice,
+                       Release releaseQuality) {}
     private record RouletteDraw(UUID player, DiscModel disc) {}
 
     public RoundPlayState(RoundImpl round) {
@@ -204,10 +211,14 @@ public final class RoundPlayState {
         clearRouletteDraw();
         hole = round.getCurrentHole();
         flyover = null;
+        mandatoryGate = round.getCourse().isCustom() ? null : round.getCourse().grid().mandatoryGate(hole);
+        clearedGate.clear();
         World world = round.world();
         if (round.getCourse() instanceof CustomCourse custom) customMarkers.show(custom, world, hole);
         wind = courseEvents.startHole(plugin().getConfig(), world, hole);
         message(ChatColor.GRAY + wind.description());
+        if (mandatoryGate != null)
+            message("§6Mandatory route • Throw through the gold gate. A miss adds one stroke and sends you to the aqua drop zone.");
         lies.clear();
         lastThrower.clear();
         pairedShotTurn = null;
@@ -243,16 +254,36 @@ public final class RoundPlayState {
         Location lie = lie(team);
         if (lie == null || player.getWorld() != lie.getWorld() || player.getLocation().distanceSquared(lie) > 2.25)
             return "Return to your lie with /ndg lie.";
+        if (mandatoryPending(team) && mandatoryGate.side(player.getLocation().getX(), player.getLocation().getZ()) > 0)
+            return "Release from the tee side of the gold gate. Use /ndg lie.";
         return null;
     }
-    public boolean beginShot(Player player) {
+    public boolean beginShot(Player player, Release releaseQuality) {
         String error = validate(player);
         if (error != null) { player.sendMessage("§c" + error); return false; }
         Team team = team(player.getUniqueId());
-        shot = new Shot(player.getUniqueId(), hole, team, lie(team), player.getLocation(), practiceContext(player.getUniqueId()));
+        gateCrossing = MandatoryGate.Crossing.NONE;
+        shot = new Shot(player.getUniqueId(), hole, team, lie(team), player.getLocation(),
+                practiceContext(player.getUniqueId()), releaseQuality);
         return true;
     }
     public void failedShot() { spectating.abortFlight(); shot = null; turnChanged(); }
+
+    public boolean mandatoryPending(Team team) { return mandatoryGate != null && !clearedGate.contains(team); }
+
+    public boolean trackGate(Location from, Location to) {
+        if (shot != null && gateCrossing == MandatoryGate.Crossing.NONE && mandatoryPending(shot.team()))
+            gateCrossing = mandatoryGate.crossing(from, to);
+        return gateCrossing == MandatoryGate.Crossing.MISSED;
+    }
+
+    private void announceGateClear(Team team) {
+        if (!clearedGate.add(team)) return;
+        for (UUID id : team.getTeamMembers()) {
+            Player member = Bukkit.getPlayer(id);
+            if (member != null) member.sendMessage(ChatColor.GREEN + "Mandatory gate cleared.");
+        }
+    }
     public void resolve(Player player, Location landing, boolean goal) {
         resolve(player, landing, goal, null, null);
     }
@@ -273,6 +304,11 @@ public final class RoundPlayState {
                          Stance stance, boolean hazardContact, boolean expiredInAir) {
         Shot completed = shot;
         if (completed == null || !completed.player().equals(player.getUniqueId()) || completed.hole() != round.getCurrentHole() || round.isOver()) return;
+        boolean gateDue = mandatoryPending(completed.team());
+        boolean passedGate = gateDue && gateCrossing == MandatoryGate.Crossing.PASSED;
+        boolean missedGate = gateDue && !passedGate && (gateCrossing == MandatoryGate.Crossing.MISSED
+                || goal || mandatoryGate.side(landing.getX(), landing.getZ()) > 0);
+        goal &= !missedGate;
         if (ghosts != null) ghosts.record(completed.player(), completed.hole(), spectating.recordedFrames());
         var clip = spectating.finishFlight(stance, goal);
         shot = null;
@@ -281,45 +317,100 @@ public final class RoundPlayState {
         ScoreCard card = round.getScoreCardByTeam(completed.team());
         card.recordParticipation(completed.player());
         var type = round.getCourse().tileAt(landing);
-        boolean hazard = !goal && (hazardContact || type.isHazard());
-        recordAnalytics(completed, landing, stance, type, goal, hazard, expiredInAir);
+        boolean hazard = !goal && (missedGate || hazardContact || type.isHazard());
+        Location finish = goal ? round.getCourse().basket(landing.getWorld(), completed.hole()) : landing;
+        double distance = ThrowFeedback.distance(completed.release(), finish);
+        recordAnalytics(completed, landing, stance, type, goal, hazard, expiredInAir, distance);
         if (disc != null && !(round instanceof SetupTestRound))
             awardPractice(player, disc, technique, hazard, goal, stance, completed.practice());
         if (usesPairedAttempts() && (!goal || format == RoundFormat.WORST_SHOT)) {
-            recordPairedAttempt(player, completed, landing, goal, hazard, clip);
+            recordPairedAttempt(player, completed, landing, goal, hazard, missedGate, passedGate && !hazard, distance, clip);
             return;
         }
+        if (passedGate && !hazard) announceGateClear(completed.team());
         if (usesPairedAttempts()) {
             pairedShotTurn = null;
             card.trackStroke();
         }
         if (goal) {
-            scoreBasket(player, card, landing.getWorld(), basketDistance(completed, landing.getWorld()), clip);
+            ThrowFeedback.send(player, completed.releaseQuality(), distance, "Basket • Hole complete");
+            scoreBasket(player, card, landing.getWorld(), distance, clip);
             return;
         } else if (round instanceof ClosestToPinRound closest && expiredInAir && !hazard) {
             closest.miss(completed.team(), "flight ended in the air");
+            ThrowFeedback.send(player, completed.releaseQuality(), distance, "Flight ended in the air • Attempt complete");
         } else if (round instanceof SingleThrowRound single) {
             single.finishThrow(completed.team(), landing, hazard);
+            ThrowFeedback.send(player, completed.releaseQuality(), distance,
+                    (missedGate ? "Mandatory gate missed" : hazard ? hazardLabel(landing) : "Landing: " + lieTerrain(landing)) + " • Attempt complete");
         } else {
-            Location next = hazard ? completed.origin() : round.getCourse().safeLie(landing, completed.origin());
-            if (hazard) {
+            Location next;
+            if (missedGate) {
+                next = mandatoryGate.dropLie(landing.getWorld());
+                clearedGate.add(completed.team());
+                card.addPenalty(1);
+                message("§cMandatory gate missed. One penalty stroke. Play from the aqua drop zone.");
+            } else if (hazard) {
+                next = completed.origin();
                 chargeObPenalty(card, completed.player());
                 message("§cHazard or out of bounds. One penalty stroke. Replay the previous lie.");
-            }
+            } else next = legalLie(completed, landing, passedGate);
             lies.put(completed.team(), next);
             RoundPresentation.teleportTeamToLie(player, round, next);
-            if (card.getCurrentStrokes() >= maxStrokes()) finishHole(completed.team(), "Stroke limit");
+            boolean atLimit = card.getCurrentStrokes() >= maxStrokes();
+            String result = atLimit ? "Stroke limit • Hole complete"
+                    : (!missedGate && (hazard || next.equals(completed.origin())) ? "Previous lie: " : "New lie: ") + describeLie(next);
+            if (hazard) result = (missedGate ? "Mandatory gate missed" : hazardLabel(landing)) + " • +1 penalty • " + result;
+            ThrowFeedback.send(player, completed.releaseQuality(), distance, result);
+            if (atLimit) finishHole(completed.team(), "Stroke limit");
         }
         round.nextTurn();
     }
 
-    private double basketDistance(Shot completed, World world) {
-        Location basket = round.getCourse().basket(world, completed.hole());
-        return Math.hypot(basket.getX() - completed.release().getX(), basket.getZ() - completed.release().getZ());
+    private String describeLie(Location lie) {
+        var basket = round.getCourse().basket(lie.getWorld(), hole);
+        return lieTerrain(lie) + " • " + Math.round(lie.distance(basket)) + " blocks to basket";
+    }
+
+    private Location legalLie(Shot shot, Location landing, boolean passedGate) {
+        Location next = round.getCourse().safeLie(landing, shot.origin());
+        return !passedGate && mandatoryPending(shot.team()) && mandatoryGate.side(next.getX(), next.getZ()) > 0 ? shot.origin() : next;
+    }
+
+    private String lieTerrain(Location lie) {
+        var course = round.getCourse();
+        if (mandatoryGate != null && lie.distanceSquared(mandatoryGate.dropLie(lie.getWorld())) < .01) return "Drop zone";
+        if (lie.distanceSquared(course.tee(lie.getWorld(), hole)) < .01) return "Tee";
+        TileTypes tile = course.tileAt(lie);
+        if (course.isCustom() && tile == TileTypes.FAIRWAY) {
+            Material floor = lie.getBlock().getRelative(org.bukkit.block.BlockFace.DOWN).getType();
+            return floor == Material.SAND || floor == Material.RED_SAND ? "Sand" : "Playable ground";
+        }
+        return switch (tile) {
+            case FAIRWAY -> "Fairway";
+            case LIGHT_ROUGH -> "Light rough";
+            case HEAVY_ROUGH -> "Heavy rough";
+            case OBSTACLE -> "Obstructed ground";
+            case SAND -> "Sand";
+            case TEE -> "Tee";
+            case PIN -> "Green";
+            case WATER -> "Water hazard";
+            case LAVA -> "Lava hazard";
+            case OUT_OF_BOUNDS -> "Out of bounds";
+        };
+    }
+
+    private String hazardLabel(Location landing) {
+        TileTypes tile = round.getCourse().tileAt(landing);
+        if (tile == TileTypes.OUT_OF_BOUNDS) return "Out of bounds";
+        Material block = landing.getBlock().getType();
+        if (tile == TileTypes.WATER || block == Material.WATER) return "Water hazard";
+        if (tile == TileTypes.LAVA || block == Material.LAVA) return "Lava hazard";
+        return "Hazard or out of bounds";
     }
 
     private void recordAnalytics(Shot completed, Location landing, Stance stance, TileTypes type,
-                                 boolean goal, boolean hazard, boolean expiredInAir) {
+                                 boolean goal, boolean hazard, boolean expiredInAir, double distance) {
         var course = round.getCourse();
         Location tee = course.tee(landing.getWorld(), completed.hole());
         boolean atTee = completed.origin().distanceSquared(tee) < .01;
@@ -328,8 +419,6 @@ public final class RoundPlayState {
                 && landing.getY() <= course.grid().surfaceHeight(landing.getBlockX(), landing.getBlockZ()) + 1.3;
         RoundAnalytics.Finish finish = goal ? RoundAnalytics.Finish.BASKET
                 : fault ? RoundAnalytics.Finish.FAULT : fairway ? RoundAnalytics.Finish.FAIRWAY : RoundAnalytics.Finish.OTHER;
-        double distance = goal ? basketDistance(completed, landing.getWorld())
-                : Math.hypot(landing.getX() - completed.release().getX(), landing.getZ() - completed.release().getZ());
         analytics.computeIfAbsent(completed.player(), ignored -> new RoundAnalytics())
                 .recordThrow(completed.hole(), atTee, stance == Stance.PUTT, finish, distance);
     }
@@ -378,14 +467,20 @@ public final class RoundPlayState {
     }
 
     private void recordPairedAttempt(Player player, Shot completed, Location landing, boolean goal, boolean hazard,
-                                     RoundSpectating.Clip clip) {
+                                     boolean missedGate, boolean passedGate, double distance, RoundSpectating.Clip clip) {
         Team team = completed.team();
         if (pairedShotTurn == null) pairedShotTurn = new PairedShotTurn(team);
-        Location next = goal ? landing : hazard ? completed.origin() : round.getCourse().safeLie(landing, completed.origin());
-        Outcome outcome = goal ? Outcome.BASKET : hazard ? Outcome.HAZARD : Outcome.LEGAL;
+        Location next = goal ? landing : missedGate ? mandatoryGate.dropLie(landing.getWorld())
+                : hazard ? completed.origin() : legalLie(completed, landing, passedGate);
+        Outcome outcome = goal ? Outcome.BASKET : missedGate ? Outcome.MISSED_GATE : hazard ? Outcome.HAZARD : Outcome.LEGAL;
         pairedShotTurn.record(new PairedShotTurn.Attempt(completed.player(), player.getName(), next, outcome,
-                goal ? basketDistance(completed, landing.getWorld()) : 0, clip));
-        if (hazard) player.sendMessage(ChatColor.YELLOW + "That attempt landed in a hazard.");
+                goal ? distance : 0, clip, passedGate));
+        String result = goal ? "Basket reached • Team result pending" : missedGate ? "Mandatory gate missed • Drop zone if used"
+                : hazard
+                ? hazardLabel(landing) + " • Previous lie if used: " + describeLie(next)
+                : "Candidate lie: " + describeLie(next);
+        ThrowFeedback.send(player, completed.releaseQuality(), distance, result);
+        if (hazard && !missedGate) player.sendMessage(ChatColor.YELLOW + "That attempt landed in a hazard.");
         if (goal && pairedShotTurn.nextThrower() != null)
             message(ChatColor.GREEN + player.getName() + " reached the basket. Their teammate still has a throw.");
         continuePairedShotTurn(player);
@@ -404,6 +499,7 @@ public final class RoundPlayState {
                         ? resolvingPlayer : Bukkit.getPlayer(selected.player());
                 if (scorer == null) return;
                 ScoreCard card = round.getScoreCardByTeam(pairedShotTurn.team());
+                if (selected.clearsGate()) announceGateClear(pairedShotTurn.team());
                 pairedShotTurn = null;
                 card.trackStroke();
                 scoreBasket(scorer, card, selected.lie().getWorld(), selected.basketDistance(), selected.clip());
@@ -488,12 +584,17 @@ public final class RoundPlayState {
         pairedShotTurn = null;
         ScoreCard card = round.getScoreCardByTeam(team);
         card.trackStroke();
-        if (selected.outcome() == Outcome.HAZARD) {
+        if (selected.outcome() == Outcome.MISSED_GATE) {
+            card.addPenalty(1);
+            clearedGate.add(team);
+            message("§cTeam used a missed gate attempt. One penalty stroke. Play from the aqua drop zone.");
+        } else if (selected.outcome() == Outcome.HAZARD) {
             chargeObPenalty(card, selected.player());
             message(format == RoundFormat.WORST_SHOT
                     ? "§cWorst Shot used the hazard. One penalty stroke. Replay the previous lie."
                     : "§cBest Shot: no legal lie. One penalty stroke. Replay the previous lie.");
         } else {
+            if (selected.clearsGate()) announceGateClear(team);
             String result = selection == null ? (format == RoundFormat.WORST_SHOT ? "Worst Shot" : "Best Shot")
                     + " used " + selected.name() + "'s lie"
                     : selection + " (" + selected.name() + "'s throw)";

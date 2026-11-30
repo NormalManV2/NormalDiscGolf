@@ -10,7 +10,9 @@ import normalmanv2.normalDiscGolf.api.disc.DiscType;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
 import normalmanv2.normalDiscGolf.impl.disc.DiscFlightEngine;
 import normalmanv2.normalDiscGolf.impl.disc.ArcadeDisc;
+import normalmanv2.normalDiscGolf.impl.disc.HoleWind;
 import normalmanv2.normalDiscGolf.impl.disc.ShotSetup;
+import normalmanv2.normalDiscGolf.impl.disc.ThrowFeedback.Release;
 import normalmanv2.normalDiscGolf.impl.player.PlayerSkills;
 import normalmanv2.normalDiscGolf.impl.round.RoundImpl;
 import normalmanv2.normalDiscGolf.impl.event.ThrowMechanicEvent;
@@ -50,22 +52,24 @@ public class ThrowMechanicImpl implements ThrowMechanic {
     private boolean timing;
     private double marker;
     private double spreadMultiplier = 1;
+    private Release release = Release.UNRECORDED;
     private int elapsed;
+    private int lastPracticeClickTick = -1;
 
     public ThrowMechanicImpl(UUID playerId, Plugin plugin, DiscImpl disc, GameRound round, String throwTechnique) {
         this(playerId, plugin, disc, round, throwTechnique, null);
     }
 
     public ThrowMechanicImpl(UUID playerId, Plugin plugin, DiscImpl disc, GameRound round, String throwTechnique, ArcadeDisc arcadeDisc) {
-        this(playerId, plugin, disc, round, throwTechnique, arcadeDisc, false);
+        this(playerId, plugin, disc, round, throwTechnique, arcadeDisc, false, false);
     }
 
-    public static void forPractice(UUID playerId, NormalDiscGolfPlugin plugin, DiscImpl disc, String technique) {
-        new ThrowMechanicImpl(playerId, plugin, disc, null, technique, null, true);
+    public static void forPractice(UUID playerId, NormalDiscGolfPlugin plugin, DiscImpl disc, String technique, boolean puttingTee) {
+        new ThrowMechanicImpl(playerId, plugin, disc, null, technique, null, true, puttingTee);
     }
 
     private ThrowMechanicImpl(UUID playerId, Plugin plugin, DiscImpl disc, GameRound round, String throwTechnique,
-                              ArcadeDisc arcadeDisc, boolean practiceThrow) {
+                              ArcadeDisc arcadeDisc, boolean practiceThrow, boolean puttingTee) {
         this.playerId = playerId;
         this.plugin = plugin;
         this.disc = disc;
@@ -75,7 +79,7 @@ public class ThrowMechanicImpl implements ThrowMechanic {
         this.practiceThrow = practiceThrow;
         RoundImpl liveRound = round instanceof RoundImpl impl ? impl : null;
         this.setup = practiceThrow ? new ShotSetup(ShotSetup.Angle.FLAT,
-                disc.getType() == DiscType.PUTTER ? ShotSetup.Stance.PUTT : ShotSetup.Stance.NORMAL, true, true)
+                puttingTee && disc.getType() == DiscType.PUTTER ? ShotSetup.Stance.PUTT : ShotSetup.Stance.NORMAL, true, true)
                 : liveRound == null ? ShotSetup.DEFAULT : liveRound.play().setup(playerId);
         this.stance = setup.stance() == ShotSetup.Stance.PUTT
                 && !practiceThrow && (liveRound == null || !setup.usesPutting(disc.getType() == DiscType.PUTTER, liveRound.play().distanceToBasket(playerId)))
@@ -136,30 +140,39 @@ public class ThrowMechanicImpl implements ThrowMechanic {
     public boolean isPractice() { return practiceThrow; }
     public boolean isDisposed() { return disposed; }
     public double spreadMultiplier() { return spreadMultiplier; }
+    public Release releaseQuality() { return release; }
     public PlayerSkills effectiveSkills() { return skills; }
     public boolean recoveryLie() { return practice.recovery(); }
 
     /** Returns true when the player has finished the release sequence. */
     public boolean click(Player player) {
+        if (practiceThrow) {
+            int tick = player.getTicksLived();
+            if (lastPracticeClickTick == tick) return false;
+            lastPracticeClickTick = tick;
+        }
         if (timing) {
             double error = skills.timingError(marker, stance, practice.pressure());
             spreadMultiplier = .12 + error * 3.38;
-            player.sendMessage(ChatColor.YELLOW + (error == 0 ? "Clean release"
-                    : marker < .5 ? "Early release" : "Late release"));
+            release = error == 0 ? Release.CLEAN : marker < .5 ? Release.EARLY : Release.LATE;
+            player.sendMessage(ChatColor.YELLOW + release.label());
             return true;
         }
         player.sendMessage(ChatColor.GRAY + "Power locked: " + Math.round(power.get() * 100) + "%");
-        if (!setup.timing()) return true;
+        if (!setup.timing()) {
+            release = Release.UNTIMED;
+            return true;
+        }
         timing = true;
-        updateTimingBar();
+        updateTimingBar(player);
         return false;
     }
 
-    private void updateTimingBar() {
+    private void updateTimingBar(Player player) {
         bossBar.setProgress(marker);
         bossBar.setColor(skills.timingError(marker, stance, practice.pressure()) == 0
                 ? BarColor.GREEN : BarColor.YELLOW);
-        bossBar.setTitle("Release Timing: " + Math.round(marker * 100) + "%  |  Click in the green");
+        updateBarTitle("Release Timing: " + Math.round(marker * 100) + "%  |  Click in the green", player);
     }
 
     public void dispose() {
@@ -185,7 +198,7 @@ public class ThrowMechanicImpl implements ThrowMechanic {
         boolean putting = isPutting();
 
         if (putting) power.set(.10);
-        this.bossBar = Bukkit.createBossBar(powerTitle(), BarColor.BLUE, BarStyle.SEGMENTED_10);
+        this.bossBar = Bukkit.createBossBar(withWind(powerTitle(), player), BarColor.BLUE, BarStyle.SEGMENTED_10);
         this.bossBar.setProgress(this.power.get());
         this.bossBar.setVisible(true);
         this.bossBar.addPlayer(player);
@@ -205,7 +218,7 @@ public class ThrowMechanicImpl implements ThrowMechanic {
             }
             if (timing) {
                 marker = marker >= .99 ? 0 : marker + .1;
-                updateTimingBar();
+                updateTimingBar(player);
             } else if (elapsed % (putting ? 4 : 8) == 0) {
                 double step = putting ? .025 : .05;
                 double minimum = putting ? .10 : .15;
@@ -214,8 +227,8 @@ public class ThrowMechanicImpl implements ThrowMechanic {
                 if (newPower <= minimum) increasing = true;
                 power.set(newPower);
                 bossBar.setProgress(newPower);
-                bossBar.setTitle(powerTitle());
             }
+            if (!timing) updateBarTitle(powerTitle(), player);
             if (setup.preview() && elapsed % 6 == 0) {
                 if (practiceThrow) NDGManager.getInstance().getClubhouse().preview(player, this);
                 else if (round instanceof RoundImpl liveRound) DiscFlightEngine.preview(player, skills, this, liveRound);
@@ -241,6 +254,7 @@ public class ThrowMechanicImpl implements ThrowMechanic {
         TaskManager.registerTask(this.task, playerId);
 
         if (practiceThrow) {
+            lastPracticeClickTick = player.getTicksLived();
             ((NormalDiscGolfPlugin)plugin).trackPracticeMeter(this);
             return;
         }
@@ -254,6 +268,16 @@ public class ThrowMechanicImpl implements ThrowMechanic {
 
     private String powerTitle() {
         return stance.label() + " Power: " + Math.round(power.get() * 100) + "%";
+    }
+
+    private String withWind(String title, Player player) {
+        HoleWind wind = round instanceof RoundImpl live ? live.play().wind() : HoleWind.CALM;
+        return title + "  |  Wind: " + wind.relativeDirection(player.getLocation().getYaw());
+    }
+
+    private void updateBarTitle(String title, Player player) {
+        String withWind = withWind(title, player);
+        if (!withWind.equals(bossBar.getTitle())) bossBar.setTitle(withWind);
     }
 
     public BossBar getBossBar() {

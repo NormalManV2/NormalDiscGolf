@@ -11,10 +11,8 @@ import normalmanv2.normalDiscGolf.impl.round.EliminationRound;
 import normalmanv2.normalDiscGolf.impl.round.MatchPlayRound;
 import normalmanv2.normalDiscGolf.impl.round.RoundImpl;
 import normalmanv2.normalDiscGolf.impl.round.RoundPresentation;
-import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
-import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -104,7 +102,7 @@ public class DefaultRoundTurnManager implements DelegateRoundTurnManager, Wirabl
                     currentIndex = -1;
                     currentIndex = findNextUnscoredTeamIndex(teams);
                     elimination.play().startHole();
-                    teleportTeamsToCurrentTee(teams, false);
+                    placePlayersAtCurrentTee(false);
                     return;
                 }
             }
@@ -128,7 +126,7 @@ public class DefaultRoundTurnManager implements DelegateRoundTurnManager, Wirabl
             }
 
             ((RoundImpl) this.round).play().startHole();
-            this.teleportTeamsToCurrentTee(teams, true);
+            this.placePlayersAtCurrentTee(true);
             return;
         }
 
@@ -235,16 +233,8 @@ public class DefaultRoundTurnManager implements DelegateRoundTurnManager, Wirabl
         return this.scoredGoals.getOrDefault(this.hole, Collections.emptySet()).contains(team);
     }
 
-    private void teleportTeamsToCurrentTee(List<Team> teams, boolean preview) {
-        for (Team team : teams) {
-            for (UUID playerId : team.getTeamMembers()) {
-                Player player = Bukkit.getPlayer(playerId);
-                if (player == null) {
-                    continue;
-                }
-
-                RoundPresentation.teleportToCurrentTee(this.plugin, player, this.round, preview);
-            }
-        }
+    private void placePlayersAtCurrentTee(boolean preview) {
+        if (!RoundPresentation.placePlayersAtCurrentTee(this.plugin, (RoundImpl) this.round, preview))
+            NDGManager.getInstance().getRoundHandler().cancelRound(this.round);
     }
 }

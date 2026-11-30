@@ -24,7 +24,7 @@ async function start(players, checkMinimum) {
   } else {
     await command(first,'queue elimination',/You have been queued for Elimination/)
   }
-  await until(()=>first.messages.includes('You joined a Elimination round.'),'first player joins the queue')
+  await until(()=>first.messages.includes('You have been queued for Elimination.'),'first player joins the queue')
   if (checkMinimum) {
     await pause(4500)
     await command(first,'status',/^You are queued for Elimination\.$/)

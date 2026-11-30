@@ -5,6 +5,7 @@ import org.bukkit.event.Event;
 import org.bukkit.event.HandlerList;
 
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.UUID;
 
@@ -17,7 +18,7 @@ public class PlayerQueueRoundEvent extends Event {
 
     public PlayerQueueRoundEvent(UUID playerId, Set<GameRound> roundQueue, String roundFormat) {
         this.playerId = playerId;
-        this.roundQueue = roundQueue;
+        this.roundQueue = Collections.unmodifiableSet(new LinkedHashSet<>(roundQueue));
         this.roundFormat = roundFormat;
     }
 
@@ -30,7 +31,7 @@ public class PlayerQueueRoundEvent extends Event {
     }
 
     public Set<GameRound> getRoundQueue() {
-        return Collections.unmodifiableSet(this.roundQueue);
+        return this.roundQueue;
     }
 
     @Override

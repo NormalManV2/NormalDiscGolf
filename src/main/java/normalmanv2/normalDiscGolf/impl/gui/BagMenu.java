@@ -136,10 +136,16 @@ public final class BagMenu extends InventoryGUI {
                             : locked.equals(model) ? ChatColor.GREEN + "Locked disc" : ChatColor.GRAY + "Unavailable this round";
                 getInventory().setItem(9 + i, ShopItems.disc(player, model, hint));
             }
+            getInventory().setItem(22, ShopItems.icon(Material.COMPASS, ChatColor.AQUA + "Shot Setup",
+                    ChatColor.GRAY + "Stance, release angle, timing, and preview"));
         }
 
         @Override public void onClick(InventoryClickEvent event) {
             if (event.getClick() != ClickType.LEFT || !(event.getWhoClicked() instanceof Player player)) return;
+            if (event.getRawSlot() == 22) {
+                ShopItems.navigate(player, getInventory(), () -> ShotSetupMenu.open(player, round));
+                return;
+            }
             var discs = round.play().packedDiscs(player.getUniqueId());
             int index = event.getRawSlot() - 9;
             if (index >= 0 && index < discs.size()) {

@@ -1,6 +1,7 @@
 package normalmanv2.normalDiscGolf.impl.listener;
 
 import normalmanv2.normalDiscGolf.impl.NDGManager;
+import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -13,6 +14,9 @@ public class PlayerJoinListener implements Listener {
         Player player = event.getPlayer();
         NDGManager manager = NDGManager.getInstance();
         manager.getPlayerDataManager().getOrCreatePlayerData(player.getUniqueId());
+        if (manager.getPlayerDataManager().isProfileReadOnly(player.getUniqueId())) {
+            player.sendMessage(ChatColor.YELLOW + "NDG could not load your profile. Profile progress is temporary until a server admin restores it.");
+        }
         manager.getPlayerSessionManager().restorePlayer(player);
         try { manager.getPacked().send(player); } catch (java.io.IOException | RuntimeException exception) {
             org.bukkit.Bukkit.getLogger().warning("Could not send disc golf pack: " + exception.getMessage());

@@ -12,6 +12,7 @@ import normalmanv2.normalDiscGolf.impl.course.custom.CustomCourse;
 import normalmanv2.normalDiscGolf.impl.competition.DailyCourse;
 import normalmanv2.normalDiscGolf.impl.competition.WeeklyCourse;
 import normalmanv2.normalDiscGolf.impl.course.grid.CourseGridWorldCreator;
+import normalmanv2.normalDiscGolf.impl.course.library.FeaturedChallenge;
 import normalmanv2.normalDiscGolf.impl.course.obstacle.generator.ObstacleGenerator;
 import normalmanv2.normalDiscGolf.impl.manager.flight.DiscFlightManager;
 import normalmanv2.normalDiscGolf.impl.round.DoublesRound;
@@ -24,6 +25,7 @@ import normalmanv2.normalDiscGolf.impl.round.AceRaceRound;
 import normalmanv2.normalDiscGolf.impl.round.ClosestToPinRound;
 import normalmanv2.normalDiscGolf.impl.round.ArcadeRound;
 import normalmanv2.normalDiscGolf.impl.round.DailyRound;
+import normalmanv2.normalDiscGolf.impl.round.FeaturedChallengeRound;
 import normalmanv2.normalDiscGolf.impl.round.WeeklyTournamentRound;
 import normalmanv2.normalDiscGolf.impl.round.FFARound;
 import normalmanv2.normalDiscGolf.impl.round.MatchPlayRound;
@@ -81,7 +83,6 @@ public class RoundHandler {
 
         this.queueTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             var queue = NDGManager.getInstance().getRoundQueueManager();
-            queue.tickPlayerQueue();
             queue.tickRoundQueue();
             prepareNext(queue.getQueuedRounds());
         }, 0, 20);
@@ -116,16 +117,18 @@ public class RoundHandler {
         }
         round.setState(RoundState.START);
         this.activeRounds.add(round);
+        RoundResult result;
         try {
-            RoundResult result = round.start();
-            if (result != RoundResult.SUCCESS && result != RoundResult.ALREADY_STARTED) {
-                this.activeRounds.remove(round);
-                discardRound(round);
-            }
+            result = round.start();
         } catch (RuntimeException exception) {
             this.plugin.getLogger().log(java.util.logging.Level.SEVERE, "Could not start round " + round.getId(), exception);
+            this.sendRoundMessage(round, ChatColor.RED + "The round could not start. You can queue again.");
             cancelRound(round);
+            return;
         }
+        if (result == RoundResult.NOT_ENOUGH_TEAMS)
+            this.sendRoundMessage(round, ChatColor.YELLOW + "The round no longer has enough players. You can queue again.");
+        if (result != RoundResult.SUCCESS && result != RoundResult.ALREADY_STARTED) cancelRound(round);
     }
 
     public void endRound(GameRound round) {
@@ -204,6 +207,7 @@ public class RoundHandler {
             case ARCADE -> new ArcadeRound(course, courseName, settings, plugin.getConfig().getInt("arcade.charges-per-disc", 1));
             case DAILY -> new DailyRound((DailyCourse)course, courseName, settings);
             case WEEKLY -> new WeeklyTournamentRound((WeeklyCourse)course, courseName, settings);
+            case FEATURED -> throw new IllegalArgumentException("A Featured Challenge requires a weekly layout");
             case MATCH -> new MatchPlayRound(course, courseName, settings);
         };
 
@@ -212,6 +216,11 @@ public class RoundHandler {
 
     public GameRound createQueuedSetupTest(CourseImpl course, String courseName, DefaultRoundSettings settings) {
         return prepareOnQueue(new normalmanv2.normalDiscGolf.impl.round.SetupTestRound(course, courseName, settings));
+    }
+
+    public GameRound createQueuedFeaturedChallenge(FeaturedChallenge.Definition challenge, String courseName,
+                                                   DefaultRoundSettings settings) {
+        return prepareOnQueue(new FeaturedChallengeRound(challenge, courseName, settings));
     }
 
     private GameRound prepareOnQueue(GameRound round) {
@@ -315,10 +324,7 @@ public class RoundHandler {
                         this.plugin.getLogger().info("Obstacle generation completed for " + courseName + " in " + millis + " ms");
                         this.finishPreparation(round);
                     },
-                    exception -> {
-                        this.plugin.getLogger().warning("Course preparation failed for " + courseName + ": " + exception.getMessage());
-                        this.failPreparation(round, loadingBar, exception);
-                    }
+                    exception -> this.failPreparation(round, loadingBar, exception)
             );
             this.preparationTasks.put(round, task);
     }
@@ -349,7 +355,7 @@ public class RoundHandler {
             Bukkit.getScheduler().runTaskLater(this.plugin, bossBar::removeAll, OBSTACLE_BAR_HIDE_DELAY_TICKS);
         }
 
-        this.sendRoundMessage(round, ChatColor.RED + "Course preparation failed. The round was canceled.");
+        this.sendRoundMessage(round, ChatColor.RED + "Course preparation failed. The round was canceled. You can queue again.");
         this.plugin.getLogger().warning("Round " + round.getId() + " canceled during preparation: " + exception.getMessage());
         this.cancelPreparingRound(round, null);
     }

@@ -94,7 +94,7 @@ async function finishHole(hole) {
         'the active throw uses the locked disc')
       shots.set(state,count+1)
     }
-    await until(()=>observer.turns.length>before || done(),'the next player or hole is reached')
+    await until(()=>observer.turns.length>before || (hole===3 && done()),'the next player or hole is reached')
   }
   assert.ok(done(),'hole '+hole+' completes')
   assert.ok(players.every(state=>shots.get(state)>0),'both players threw from their own locked discs')

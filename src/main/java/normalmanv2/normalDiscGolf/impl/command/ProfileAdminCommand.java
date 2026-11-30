@@ -67,6 +67,10 @@ final class ProfileAdminCommand {
                 }
             }
             PlayerData data = manager.getOrLoadPlayerData(target.getUniqueId());
+            if (manager.isProfileReadOnly(target.getUniqueId())) {
+                sender.sendMessage(ChatColor.RED + "This profile is read-only. Repair or restore the file, then use /ndg profile reload " + name + ".");
+                return;
+            }
             if (action.equals("rating")) data.getRating().setRating(value);
             if (action.equals("skill")) data.getSkills().asMap().get(skillName).restoreProgress(value, xp);
             if (!manager.savePlayerData(target.getUniqueId())) {

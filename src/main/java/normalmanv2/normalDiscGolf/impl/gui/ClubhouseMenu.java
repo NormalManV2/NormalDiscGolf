@@ -123,7 +123,7 @@ public final class ClubhouseMenu extends InventoryGUI {
         menu.setItem(45, ShopItems.icon(Material.EMERALD, ChatColor.GREEN + "Pro Shop"));
         if (NDGManager.getInstance().getClubhouse().available()) {
             menu.setItem(37, ShopItems.icon(Material.SPRUCE_SIGN, ChatColor.GOLD + "Visit the Clubhouse"));
-            menu.setItem(41, ShopItems.icon(Material.TARGET, ChatColor.GREEN + "Putting Green",
+            menu.setItem(41, ShopItems.icon(Material.TARGET, ChatColor.GREEN + "Practice Lanes",
                     ChatColor.GRAY + "Try a disc while you queue"));
         }
         menu.setItem(39, ShopItems.icon(Material.CLOCK, ChatColor.AQUA + "Daily Leaderboard"));

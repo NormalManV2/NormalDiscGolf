@@ -33,6 +33,15 @@ public record HoleWind(double heading, double strength, double gustPhase, double
         return description(1);
     }
 
+    public String relativeDirection(float aimYaw) {
+        if (strength == 0) return "calm";
+        double delta = Math.IEEEremainder(heading - aimYaw, 360);
+        double angle = Math.abs(delta);
+        String direction = angle < 45 ? "tailwind" : angle >= 135 ? "headwind"
+                : delta > 0 ? "left-to-right crosswind" : "right-to-left crosswind";
+        return swayDegrees > 0 ? "shifting " + direction : direction;
+    }
+
     public String description(int readingLevel) {
         if (strength == 0) return "Wind: calm";
         String[] directions = readingLevel >= 2

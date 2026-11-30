@@ -40,7 +40,7 @@ public final class SettingsSchema {
 
     public boolean known(String key) { return sample(key) != null; }
     public boolean restartOnly(String key) {
-        return key.equals("resource-pack") || key.startsWith("resource-pack.") || key.equals("clubhouse.enabled");
+        return key.equals("resource-pack") || key.startsWith("resource-pack.") || key.startsWith("clubhouse.");
     }
 
     private Object sample(String key) {

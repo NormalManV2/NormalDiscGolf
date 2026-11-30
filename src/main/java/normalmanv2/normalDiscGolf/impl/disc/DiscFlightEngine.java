@@ -19,6 +19,8 @@ import org.bukkit.inventory.MainHand;
 import org.bukkit.scheduler.*;
 import org.bukkit.util.Vector;
 import org.bukkit.util.BoundingBox;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -52,8 +54,8 @@ public final class DiscFlightEngine {
         drawPreview(player, mechanic, trajectory);
     }
 
-    public static void previewPractice(Player player, ThrowMechanicImpl mechanic, Location basket, BoundingBox area) {
-        drawPreview(player, mechanic, practiceTrajectory(player, mechanic, basket, area, 0));
+    public static void previewPractice(Player player, ThrowMechanicImpl mechanic, Location tee, Location basket, BoundingBox area) {
+        drawPreview(player, mechanic, practiceTrajectory(player, mechanic, tee, basket, area, 0));
     }
 
     private static void drawPreview(Player player, ThrowMechanicImpl mechanic, DiscTrajectory trajectory) {
@@ -84,24 +86,28 @@ public final class DiscFlightEngine {
 
     private static DiscTrajectory trajectory(Player player, PlayerSkills skills, ThrowMechanicImpl mechanic,
                                              RoundImpl round, double yaw, boolean preview) {
-        return trajectory(player, skills, mechanic, round.play().wind(), arcade -> collision(round, preview, arcade), yaw);
+        return trajectory(player, player.getEyeLocation(), skills, mechanic, round.play().wind(),
+                arcade -> collision(round, preview, arcade), yaw);
     }
 
-    private static DiscTrajectory practiceTrajectory(Player player, ThrowMechanicImpl mechanic, Location basket,
+    private static DiscTrajectory practiceTrajectory(Player player, ThrowMechanicImpl mechanic, Location tee, Location basket,
                                                      BoundingBox area, double yaw) {
         var target = BoundingBox.of(basket, 1.3, 1.0, 1.3);
-        return trajectory(player, mechanic.effectiveSkills(), mechanic, HoleWind.CALM,
+        var aim = player.getLocation();
+        var eye = tee.clone().add(0, player.getEyeHeight(true), 0);
+        eye.setYaw(aim.getYaw());
+        eye.setPitch(aim.getPitch());
+        return trajectory(player, eye, mechanic.effectiveSkills(), mechanic, HoleWind.CALM,
                 arcade -> (from, velocity) -> MathUtil.tracePractice(from, velocity, target, area), yaw);
     }
 
-    private static DiscTrajectory trajectory(Player player, PlayerSkills skills, ThrowMechanicImpl mechanic, HoleWind wind,
+    private static DiscTrajectory trajectory(Player player, Location eye, PlayerSkills skills, ThrowMechanicImpl mechanic, HoleWind wind,
                                              Function<ArcadeFlight, BiFunction<Location, Vector, MathUtil.FlightHit>> collision,
                                              double yaw) {
         DiscImpl disc = mechanic.getDisc();
         String technique = mechanic.getThrowTechnique();
         var physics = NDGManager.getInstance().getThrowTechniqueRegistry().get(technique);
         BlockFace facing = player.getFacing();
-        Location eye = player.getEyeLocation();
         Stance stance = mechanic.stance();
         ShotSetup.Angle angle = mechanic.releaseAngle();
         boolean forehand = technique.equals("forehand");
@@ -156,11 +162,16 @@ public final class DiscFlightEngine {
         };
     }
 
-    public static void launchPractice(Player player, ThrowMechanicImpl mechanic, Location basket, BoundingBox area,
-                                      BooleanSupplier active, Consumer<Boolean> result) {
+    public record PracticeResult(boolean goal, double distance, List<Location> path) {}
+
+    public static void launchPractice(Player player, ThrowMechanicImpl mechanic, Location tee, Location basket, BoundingBox area,
+                                      BooleanSupplier active, Consumer<PracticeResult> result) {
         double yaw = Math.toRadians(mechanic.effectiveSkills().releaseSpreadDegrees())
                 * mechanic.spreadMultiplier() * (2 * Math.random() - 1);
-        DiscTrajectory trajectory = practiceTrajectory(player, mechanic, basket, area, yaw);
+        DiscTrajectory trajectory = practiceTrajectory(player, mechanic, tee, basket, area, yaw);
+        Location origin = trajectory.location();
+        var path = new ArrayList<Location>();
+        path.add(origin);
         var plugin = NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class);
         var disc = mechanic.getDisc();
         ItemDisplay display = BukkitCompatibility.spawn(trajectory.location(), ItemDisplay.class, item -> {
@@ -172,24 +183,30 @@ public final class DiscFlightEngine {
             private BukkitTask task;
 
             @Override public void run() {
-                if (!active.getAsBoolean()) { finish(false); return; }
+                if (!active.getAsBoolean()) { finish(null); return; }
                 DiscTrajectory.Step step;
                 try {
                     step = trajectory.advance();
                     Location next = step.location();
+                    path.add(next);
                     display.teleport(next);
                     next.getWorld().spawnParticle(Particle.END_ROD, next, 1, 0, 0, 0, 0);
                 } catch (RuntimeException failure) {
                     plugin.getLogger().log(java.util.logging.Level.WARNING, "Practice flight failed", failure);
-                    finish(false);
+                    finish(null);
                     return;
                 }
-                if (step.finished()) finish(step.goal());
+                if (step.finished()) {
+                    double distance = ThrowFeedback.distance(origin, step.goal() ? basket : step.location());
+                    String result = step.goal() ? "Basket" : step.hazard() ? "Practice boundary" : "Practice throw complete";
+                    ThrowFeedback.send(player, mechanic.releaseQuality(), distance, result + " • Play again from the tee");
+                    finish(new PracticeResult(step.goal(), distance, List.copyOf(path)));
+                }
             }
 
-            private void finish(boolean goal) {
+            private void finish(PracticeResult completed) {
                 DiscFlightManager.completeFlight(task, plugin, 0);
-                result.accept(goal);
+                result.accept(completed);
             }
         };
         flight.task = flight.runTaskTimer(plugin, 1, 1);
@@ -231,8 +248,12 @@ public final class DiscFlightEngine {
         }
         var plugin = NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class);
         var shot = round.play().shot();
+        Location start = trajectory.location();
+        round.play().trackGate(player.getEyeLocation(), start);
         BukkitTask[] taskRef = new BukkitTask[1];
         BukkitRunnable flight = new BukkitRunnable() {
+            private Location previous = start;
+
             public void run() {
                 if (round.isOver() || round.play().shot() != shot || !player.isOnline()) {
                     round.play().spectating().abortFlight();
@@ -242,13 +263,15 @@ public final class DiscFlightEngine {
                 try {
                     DiscTrajectory.Step step = trajectory.advance();
                     Location next = step.location();
+                    boolean missedGate = round.play().trackGate(previous, next);
+                    previous = next;
                     display.teleport(next);
                     round.play().spectating().flightFrame(next);
                     display.getWorld().spawnParticle(Particle.END_ROD, next, 1, 0, 0, 0, 0);
                     ArcadeDisc ability = trajectory.arcadeEffect();
                     if (ability != null) playArcadeEffect(player, next, ability);
                     playContactEffect(player, step);
-                    if (step.finished()) {
+                    if (step.finished() || missedGate) {
                         finish();
                         round.play().resolve(player, step, disc.getType(), technique, stance);
                     }

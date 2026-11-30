@@ -70,7 +70,7 @@ public final class BackupTasks {
     }
 
     private void tick() {
-        if (running || next == null || Instant.now().isBefore(next)) return;
+        if (!policy.enabled() || running || next == null || Instant.now().isBefore(next)) return;
         int keep = policy.keep();
         var destination = offsite;
         submit(true, () -> {
@@ -100,10 +100,11 @@ public final class BackupTasks {
             Instant now = Instant.now();
             if (failure == null) {
                 lastSuccess = now;
-                next = now.plusSeconds(policy.intervalSeconds());
+                next = policy.enabled() ? now.plusSeconds(policy.intervalSeconds()) : null;
             } else {
-                plugin.getLogger().log(Level.WARNING, "Automatic backup failed. NDG will retry.", failure);
-                next = now.plusSeconds(Math.min(60, Math.max(5, policy.intervalSeconds())));
+                plugin.getLogger().log(Level.WARNING, policy.enabled() ? "Automatic backup failed. NDG will retry."
+                        : "Automatic backup failed after the schedule was disabled.", failure);
+                next = policy.enabled() ? now.plusSeconds(Math.min(60, Math.max(5, policy.intervalSeconds()))) : null;
             }
         });
     }

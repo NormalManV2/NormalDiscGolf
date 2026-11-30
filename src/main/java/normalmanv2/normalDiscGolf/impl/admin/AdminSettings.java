@@ -1,7 +1,6 @@
 package normalmanv2.normalDiscGolf.impl.admin;
 
 import normalmanv2.normalDiscGolf.NormalDiscGolfPlugin;
-import normalmanv2.normalDiscGolf.common.division.Division;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
 import org.bukkit.configuration.Configuration;
 import org.bukkit.configuration.ConfigurationSection;
@@ -127,7 +126,8 @@ public final class AdminSettings {
         if (pending.stream().anyMatch(schema::restartOnly)) return ApplyResult.RESTART_REQUIRED;
         if (busy()) return ApplyResult.BUSY;
         boolean updateBackups = pending.stream().anyMatch(key -> key.equals("backups") || key.startsWith("backups."));
-        if (updateBackups && plugin.backupTasks().running()) return ApplyResult.BACKUP_BUSY;
+        if (updateBackups && plugin.backupTasks().running() && !pending.equals(List.of("backups.enabled")))
+            return ApplyResult.BACKUP_BUSY;
         var current = plugin.getConfig();
         for (String key : current.getKeys(false)) current.set(key, null);
         copy(candidate, current);
@@ -147,9 +147,8 @@ public final class AdminSettings {
         var manager = NDGManager.getInstance();
         var rounds = manager.getRoundHandler();
         var queue = manager.getRoundQueueManager();
-        if (rounds.getActiveRounds().stream().anyMatch(round -> !round.isOver()) || !rounds.getPreparingRounds().isEmpty()
-                || !queue.getQueuedRounds().isEmpty()) return true;
-        return Arrays.stream(Division.values()).anyMatch(division -> !queue.getPlayerQueue(division).isEmpty());
+        return rounds.getActiveRounds().stream().anyMatch(round -> !round.isOver()) || !rounds.getPreparingRounds().isEmpty()
+                || !queue.getQueuedRounds().isEmpty();
     }
 
     private static void write(Path destination, byte[] contents) throws IOException {

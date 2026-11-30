@@ -2,9 +2,13 @@
 
 A multiplayer Minecraft disc-golf plugin with recreational FFA, alternate-shot, Best Shot and Worst Shot doubles, head-to-head Match Play, and generated parkland courses.
 
+NormalDiscGolf is available under the terms in [LICENSE](LICENSE).
+
 ## Build and install
 
 Use Java 21 and run `./gradlew build` to build `build/libs/NormalDiscGolf-1.0-SNAPSHOT-all.jar`. The plugin compiles to Java 17 bytecode against the 1.19.4 Bukkit API. Drop the same jar into `plugins` on Paper 1.19.4 with Java 17, Paper 1.21.8 with Java 21, or Paper 26.3 with Java 25. NDG creates its configuration, resource pack, and clubhouse automatically. WorldEdit is optional for schematic integration. Install a WorldEdit release that supports your Minecraft server version if you use schematics.
+
+To build the beta, run `./gradlew build "-Pversion=1.0.0-beta.1"` and use `build/libs/NormalDiscGolf-1.0.0-beta.1-all.jar`. Procedural courses build their obstacles, tees, and baskets in-game.
 
 Paper 1.19.4 uses the format 13 export and CustomModelData for disc models. Flights and baskets use display entities. Menu controls use vanilla item icons on that release. The modern export covers formats 64.0 through 97.1, including Minecraft 26.3. If you host NDG's pack over HTTPS, use the ZIP exported by the target server and update the hosted copy after changing Minecraft versions.
 
@@ -65,6 +69,8 @@ backups:
 
 The first scheduled backup runs after one interval. Subsequent runs use the latest scheduled archive to resume the schedule after a restart. NDG cleans up older automatic ZIPs after verifying a new one, and retains manual backups, pre-restore backups, and any ZIP selected for a pending restore. A protected automatic ZIP can temporarily exceed the retention limit. Backups run while the server is online.
 
+You can apply a change to `backups.enabled` while a backup is running if it is the only pending setting. Turning it off lets the current backup finish and clears the next scheduled run.
+
 #### Off-server copies
 
 Set `backups.offsite.url` to a private HTTPS directory on a separate server or storage service. It must support authenticated `PUT` and `GET` for ZIP and checksum files, including `If-None-Match: *` on uploads. A WebDAV directory with these methods can serve as the destination. Use a TLS certificate trusted by your Minecraft server's JVM and the final URL for that directory.
@@ -79,18 +85,22 @@ NDG mirrors new automatic and admin-created ZIPs. It reads them back over HTTPS 
 
 Make a backup before replacing the plugin jar and run the upgrade check with that ZIP after restarting. The backup includes player profiles, the Course Library and its records and ghosts, authored course definitions, configuration, custom discs, obstacle schematics, and saved competition data. Authored course definitions refer to existing Minecraft worlds. Include those worlds in your server backup and use `/ndg course validate <id>` to check each authored course after an upgrade.
 
+NDG protects player profile files it cannot read, including profiles written by a newer schema. Affected players can play with temporary profile data. Backups still include the on-disk files. Repair or restore the affected YAML, then run `/ndg profile reload <player|uuid>` to resume saving.
+
 For a restore, open the preview, review the affected files, and use the displayed confirmation command within 15 minutes. Plan a normal server stop and start. At startup, NDG verifies the reviewed changes, creates and verifies a pre-restore ZIP, then applies the changes before loading player or course data. Files created since the source backup are kept. If the changes differ from the preview, the restore is canceled and you can review it again. Check the server log for the result and the pre-restore ZIP filename. If the server stops partway through a restore, NDG rolls back the partial changes before loading its data on the next startup.
 
 ## Play
 
 - Use `/ndg party invite <player>` and have friends run `/ndg party accept`. The leader runs `/ndg queue ffa`, `/ndg queue doubles`, or `/ndg queue match`. Mixed rating divisions can play together.
 - Open `/ndg menu` and select a mode to see its open lobbies. Each lobby shows the terrain, course seed, hole count, players queued, and preparation status. Choose a lobby to join it or use **Quick Join** to fill an open lobby first. Use **New Lobby** or select a terrain to start a separate queue. The terrain choices follow the server's course settings.
+- Your current lobby is marked in the browser. Choose another lobby or **New Lobby** to move your place in the queue. Party leaders can move the whole party. If the destination fills or closes, everyone keeps their previous place.
 - Open **Disc Golf Guide** from the round picker or clubhouse, or use `/ndg guide`. It explains aim, timing, camera and lie controls and links to practice, your bag, and the Daily Course.
 - FFA allows up to eight players and can start solo after the queue countdown. Doubles requires at least two complete teams. Parties of four form two teams; parties of two remain teammates.
 - Course preparation starts while players are queued. Lobbies stay open during preparation, and a bar shows progress. Each generated hole opens with a six-second flyover. Follow the gold dots along the fairway, check the color-coded hazard cue, and look for the light above the basket. Sneak or use `/ndg skip` to skip it.
 - Choose a putter, midrange, or driver from the hotbar. Right-click to start the power meter, aim, then click to release. Swap hands (normally F) to switch backhand/forehand.
 - Sneak + swap hands cycles flat, hyzer, and anhyzer, including while aiming. Hyzer banks with the disc's fade, and anhyzer banks the other way.
 - The short dotted aiming line shows the center of the predicted path. Use `/ndg shot preview off` to hide it.
+- Open **Shot Setup** from the round disc bag or run `/ndg shot menu` to pick a stance, cycle your release angle, toggle timing and flight preview, and check the hole's wind. Opening Shot Setup closes an active aim meter and keeps your lie and turn.
 - Use `/ndg shot stance putt` for shorter, straighter throws and finer power increments with a putter inside 15 blocks. Use `/ndg shot stance normal` when you want a full throw.
 - Shallow, fast throws can skip off grass or stone. Steeper shots slide, sand stops them sooner, and a hit off the side of a tree trunk can kick the disc away. The next lie uses the final resting point.
 - Use `/ndg shot stance roller` to roll a disc along the ground. Aim down an open lane. The release angle and handedness affect the curve, and Roller XP helps future shots stay on their line. Amber preview dots mark predicted contact and ground travel.
@@ -99,8 +109,10 @@ For a restore, open the preview, review the affected files, and use the displaye
 - Flex, Tomahawk, and Thumber each earn their own XP when a shot resolves. Levels reduce release spread for that shot. Use `/ndg profile` to see progress.
 - Use `/ndg shot timing on` to lock power with the first click and release with the second. Click while the timing bar is green for the tightest release. Accuracy skill widens the green window.
 - Use your drop key (normally Q) during a round to cancel aim and keep your disc, lie, and turn. `/ndg shot cancel` also works on the practice green.
-- Use `/ndg shot wind` to check the direction discs will drift on the current hole. Wind repeats for the same course seed. Server owners can disable it with `flight.wind: false`.
+- The aim and timing meters show headwind, tailwind, or crosswind relative to where you look. `/ndg shot wind` and the Shot Setup panel also show the course direction. Wind repeats for the same course seed. Server owners can disable it with `flight.wind: false`.
+- After a throw, your chat shows release quality, horizontal distance, and the next lie with the distance to the basket. Penalty throws show the previous lie. Doubles modes that compare two attempts show the candidate lie until the team result is decided.
 - Throw from your recorded lie. The compass or `/ndg lie` returns you there. Only the selected player may release a shot, and only one disc can fly at a time.
+- On marked Mossgate and Sandstone Gate holes, send the disc through the gold opening toward the basket. A disc that stops short can try again. A disc that passes outside or above the opening adds one penalty stroke and moves the next lie to the aqua drop zone. The tee sign and flyover show both markers. In Best Shot and Worst Shot Doubles, the selected attempt determines the team's gate progress and penalty.
 - Doubles alternates throwers after every shot and shares a lie and scorecard. Water and out-of-bounds shots add one penalty and replay the previous lie.
 - The sidebar shows hole, par, distance, strokes, score, active player, remaining time, and standings. Use the hotbar book or `/ndg score` for the live scorecard. Hover over a numbered hole tile to see its par, strokes, and result. Use `/ndg score text` for the chat view.
 - `/ndg concede` finishes the current hole at the stroke limit on your team's turn. `/ndg quit` forfeits the round. Disconnects forfeit the departing player's membership; remaining players continue.
@@ -220,6 +232,8 @@ Mountain showcases **Glacier Pass**, **Eagle Ridge**, and **Summit Steps** with 
 The themed tee boards show the hole number, par, distance, and opening shot. Follow the gold dots in the flyover to see the intended route. On Island and Nether carries, the dots continue above the water or lava, with a separate hazard marker near the crossing. A zero obstacle density removes the landmarks. The terrain can still generate carries when hazard density is above zero.
 
 ### Reusable course profiles
+
+Set `course.mandatory-routes: false` to skip gates when creating new procedural rounds. The Course Library saves the gate rule with new layouts that use it, so existing shared layouts and their records keep their original rules.
 
 In `plugins/NormalDiscGolf/config.yml`, add a profile under `course.profiles` and restart. Use letters, numbers, hyphens, or underscores in the name. The bundled config includes `desert-canyon` and `sky-islands` as starting points. Set `course.profile` if you also want one of the presets to be the server default.
 
@@ -363,9 +377,11 @@ delivery status are recorded in `plugins/NormalDiscGolf/ranked-seasons.yml`.
 
 NDG builds a timber clubhouse near the overworld spawn on first startup. Open **Clubhouse** in `/ndg menu` or use `/ndg clubhouse visit` to go straight to its entrance. The original world spawn stays in place. Set `clubhouse.enabled: false` before first startup to skip building the site on a server with its own lobby.
 
-- Right-click the **Pro Shop** sign to see the rotating rack and the next restock. Open a disc and select **Try on the Putting Green** to borrow it before buying.
+- Right-click the **Pro Shop** sign to see the rotating rack and the next restock. Open a disc and select **Try in Practice** to borrow it before buying.
 - Check the **Daily Top 3** board or right-click the **Daily Course** sign for the full standings and a queue shortcut.
-- Right-click **Putting Green** or run `/ndg practice` to choose any catalog disc, including custom discs. Pick the 4-, 8-, or 12-block tee with its sign or `/ndg practice tee <distance>`. Lock power, then click on green to release. Use `/throwdisc` to aim again or `/ndg practice leave` to end practice. Practice keeps your inventory and queue position and awards no XP, credits, or scores. The queue moves you into the round when it is ready.
+- Open **Practice Lanes** from the clubhouse, right-click the **Putting Green** sign, or use `/ndg practice`. Choose a loaner disc and a tee. The putting green offers 4-, 8-, and 12-block putts. The Driving Lane has a 96-block target and distance markers. The Wooded Gap has a 44-block target and a low opening between the trees. Use `/ndg practice tee <4|8|12|drive|gap>` to switch tees.
+- Lock power, then click on green to release. Use **Repeat from Current Tee** or `/ndg practice repeat` to aim again from the same lie. **Compare Last Two Throws** or `/ndg practice compare` shows your earlier path in aqua and latest path in gold, with each disc and distance in chat. Comparisons stay private and the two throws can use different loaner discs. Changing tees or leaving practice clears the comparison.
+- Practice keeps your inventory and queue position and awards no XP, credits, or scores. Use `/ndg practice leave` to end practice. The queue moves you into the round when it is ready. Set `clubhouse.practice-lanes: false` and restart to disable the two longer lanes.
 
 `/ndg clubhouse` also shows the current daily challenge, your medal shelf, and personal records, with shortcuts to queue, manage your bag, and browse cosmetics.
 
@@ -395,6 +411,18 @@ Back up `plugins/NormalDiscGolf/course-library/` along with the rest of the plug
 Open **Featured Courses** in the clubhouse or run `/ndg featured`. Select a course to preview it, save a personal copy, or queue an unrated round. Party leaders can queue for their group.
 
 Operators and players with `ndg.course.featured.manage` can pin an active share code with **Pin by Share Code** or `/ndg featured pin <code>`. Right-click a shelf entry or run `/ndg featured unpin <code>` to remove it. The console accepts both commands. Pins survive restarts. Unpinning leaves the share code active, and revoking a code removes its pin automatically.
+
+### Featured Challenge
+
+Open **Featured Challenge** from the Course Library or Featured Courses, or run `/ndg featured challenge`. The challenge rotates through pinned layouts on Mondays at midnight UTC. Once selected, the layout is fixed for the week. Shelf changes apply to future weeks, and rounds already queued keep their layout and leaderboard when the week changes.
+
+Play solo or with your party using starter discs, equal skills, and calm wind. Hole out on every hole to place on the weekly leaderboard. Ties share a place. Use **Show in Chat** or `/ndg featured challenge records` for the top ten.
+
+Your best challenge ghost follows the layout when it returns. Use the live scorecard or `/ndg featured challenge ghost [play|on|off|compare]` to replay the ghost, show its path, or compare scores. Weekly standings and personal ghosts survive restarts.
+
+The challenge board shows **Your Weekly Best** and **Your Challenge Best** for the layout, including whether your personal ghost is ready. Open **Past Featured Challenges** to browse earlier layouts and standings. You can also run `/ndg featured challenge archive` or `/ndg featured challenge archive <Monday date>` using YYYY-MM-DD in UTC.
+
+The post-round summary shows your weekly placement and whether you set or matched your personal best. **View Challenge Leaderboard** opens the standings for the week you played. Use **Retry Featured Challenge** to queue the same layout while that week is active. Party leaders can requeue their group.
 
 ### Records and personal ghosts
 

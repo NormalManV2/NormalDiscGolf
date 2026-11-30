@@ -15,10 +15,12 @@ import normalmanv2.normalDiscGolf.impl.player.clubhouse.ClubhouseProgress;
 import normalmanv2.normalDiscGolf.impl.player.score.PDGARating;
 import normalmanv2.normalDiscGolf.impl.skill.Skill;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.StandardCopyOption;
@@ -30,6 +32,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Level;
 
@@ -40,6 +43,7 @@ public class PlayerProfileStore {
     private final NormalDiscGolfPlugin plugin;
     private final Path profileFolder;
     private final DiscCatalog catalog;
+    private final Set<UUID> readOnlyProfiles = new HashSet<>();
 
     public PlayerProfileStore(NormalDiscGolfPlugin plugin, DiscCatalog catalog) {
         this.plugin = plugin;
@@ -49,23 +53,48 @@ public class PlayerProfileStore {
     }
 
     public PlayerData load(UUID playerId) {
-        Path profilePath = this.getProfilePath(playerId);
-        if (Files.notExists(profilePath)) {
+        try {
+            return loadOrNew(playerId);
+        } catch (IOException | InvalidConfigurationException failure) {
+            readOnlyProfiles.add(playerId);
+            plugin.getLogger().log(Level.WARNING, "Could not load player profile " + playerId
+                    + ". Stored data is protected until the file is repaired and reloaded.", failure);
             return new PlayerData();
         }
-
-        YamlConfiguration configuration = YamlConfiguration.loadConfiguration(profilePath.toFile());
-        return readProfile(configuration);
     }
 
-    public PlayerData reload(UUID playerId) throws IOException, org.bukkit.configuration.InvalidConfigurationException {
-        YamlConfiguration configuration = new YamlConfiguration();
-        configuration.load(this.getProfilePath(playerId).toFile());
-        return readProfile(configuration);
+    public boolean isReadOnly(UUID playerId) { return readOnlyProfiles.contains(playerId); }
+
+    public PlayerData reload(UUID playerId) throws IOException, InvalidConfigurationException {
+        try {
+            PlayerData loaded = readProfile(playerId);
+            readOnlyProfiles.remove(playerId);
+            return loaded;
+        } catch (InvalidConfigurationException failure) {
+            readOnlyProfiles.add(playerId);
+            throw failure;
+        }
     }
 
-    public PlayerData loadForCompetitionPrize(UUID playerId) throws IOException, org.bukkit.configuration.InvalidConfigurationException {
-        return Files.notExists(getProfilePath(playerId)) ? new PlayerData() : reload(playerId);
+    public PlayerData loadOrNew(UUID playerId) throws IOException, InvalidConfigurationException {
+        try {
+            return readProfile(playerId);
+        } catch (NoSuchFileException missing) {
+            return new PlayerData();
+        }
+    }
+
+    private PlayerData readProfile(UUID playerId) throws IOException, InvalidConfigurationException {
+        var configuration = new YamlConfiguration();
+        try (var reader = Files.newBufferedReader(getProfilePath(playerId))) {
+            configuration.load(reader);
+        }
+        Object version = configuration.get("schema-version");
+        if (version != null && (!(version instanceof Integer schema) || schema < 0 || schema > SCHEMA_VERSION)) {
+            throw new InvalidConfigurationException("Unsupported player profile schema. Use a compatible plugin build or restore a backup.");
+        }
+        if (configuration.getKeys(false).isEmpty()) throw new InvalidConfigurationException("Player profile is empty.");
+        return readProfile(configuration);
     }
 
     private PlayerData readProfile(YamlConfiguration configuration) {
@@ -111,6 +140,7 @@ public class PlayerProfileStore {
     }
 
     public boolean save(UUID playerId, String playerName, PlayerData playerData) {
+        if (isReadOnly(playerId)) return false;
         this.ensureProfileFolderExists();
 
         YamlConfiguration configuration = new YamlConfiguration();

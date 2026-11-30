@@ -14,7 +14,7 @@ public enum MenuSkin {
     SHOP("Parkland Pro Shop", 6, 0xf4bd62),
     BAG("Your Disc Bag", 6, 0x83c5f0),
     ROUND_BAG("Round Disc Bag", 3, 0x83c5f0),
-    PRACTICE("Putting Green", 6, 0xa5e49a),
+    PRACTICE("Practice Lanes", 6, 0xa5e49a),
     DECALS("Score Decals", 3, 0xe6abe6),
     GUIDE("Disc Golf Guide", 4, 0x98d6de),
     PARTY("§6Party", 3, 0xe2ab86),

@@ -5,6 +5,7 @@ import normalmanv2.normalDiscGolf.impl.util.Bounds;
 import normalmanv2.normalDiscGolf.impl.course.CourseImpl;
 import normalmanv2.normalDiscGolf.impl.course.grid.CourseGrid;
 import normalmanv2.normalDiscGolf.impl.course.grid.CourseTerrain;
+import normalmanv2.normalDiscGolf.impl.course.grid.MandatoryGate;
 import normalmanv2.normalDiscGolf.impl.course.tile.TileTypes;
 import org.bukkit.Color;
 import org.bukkit.Location;
@@ -21,6 +22,8 @@ final class HoleFlyover {
     private static final Particle.DustOptions LAVA = new Particle.DustOptions(Color.fromRGB(255, 108, 50), 1.4f);
     private static final Particle.DustOptions VOID = new Particle.DustOptions(Color.fromRGB(197, 125, 255), 1.4f);
     private static final Particle.DustOptions BASKET = new Particle.DustOptions(Color.fromRGB(236, 255, 191), 1.55f);
+    private static final Particle.DustOptions GATE = new Particle.DustOptions(Color.fromRGB(255, 161, 34), 1.55f);
+    private static final Particle.DustOptions DROP = new Particle.DustOptions(Color.fromRGB(44, 255, 229), 1.55f);
 
     private record RoutePoint(double x, double z, double sidewaysX, double sidewaysZ, double routeHeight) {}
     private record Hazard(Location marker, Particle.DustOptions color, String caption) {}
@@ -31,6 +34,8 @@ final class HoleFlyover {
     private final Hazard hazard;
     private final Location landmarkFocus;
     private final Location basket;
+    private final MandatoryGate gate;
+    private final Location dropZone;
     private final String subtitle;
 
     HoleFlyover(CourseImpl course, World world, int hole) {
@@ -38,9 +43,12 @@ final class HoleFlyover {
         Location tee = course.tee(world, hole);
         basket = course.basket(world, hole);
         var route = grid.centerline(hole);
+        gate = grid.mandatoryGate(hole);
+        dropZone = gate == null ? null : gate.dropLie(world);
         String hint = grid.holeHint(hole);
         showcase = hint != null;
-        subtitle = showcase ? hint : grid.terrain().label() + " • Par " + course.holePars().get(hole);
+        subtitle = gate != null ? "Gold gate required • Miss goes to aqua drop zone"
+                : showcase ? hint : grid.terrain().label() + " • Par " + course.holePars().get(hole);
         var waypoints = new ArrayList<Location>();
         waypoints.add(tee);
         for (int i = 1; i < route.size() - 1; i++) {
@@ -68,7 +76,8 @@ final class HoleFlyover {
         fairway = List.copyOf(line);
         hazard = nearestHazard(grid, world, hole, samples);
         var landmark = grid.showcaseFocus(hole);
-        landmarkFocus = landmark == null ? null : new Location(world, landmark.x() + .5, landmark.y(), landmark.z() + .5);
+        landmarkFocus = gate != null ? new Location(world, gate.center().x() + .5, gate.top(), gate.center().z() + .5)
+                : landmark == null ? null : new Location(world, landmark.x() + .5, landmark.y(), landmark.z() + .5);
     }
 
     private static boolean carriesHere(CourseTerrain terrain, TileTypes type) {
@@ -83,6 +92,7 @@ final class HoleFlyover {
     String subtitle() { return subtitle; }
 
     String guidance() {
+        if (gate != null) return "§6Gold gate required §b• Aqua drop zone §7• Sneak to skip";
         return hazard == null ? "§6Gold marks the fairway §7• Sneak to skip" : hazard.caption() + " §7• Sneak to skip";
     }
 
@@ -92,6 +102,7 @@ final class HoleFlyover {
 
     void markRoute(Player player, Location camera, double progress) {
         for (Location marker : fairway) if (marker.distanceSquared(camera) <= 32 * 32) dot(player, marker, FAIRWAY);
+        if (gate != null && dropZone.distanceSquared(camera) <= 40 * 40) markMandatory(player);
         if (hazard != null && hazard.marker().distanceSquared(camera) <= 38 * 38 && progress < .9) {
             Location marker = hazard.marker();
             ring(player, marker, 2.1, hazard.color());
@@ -101,6 +112,17 @@ final class HoleFlyover {
             ring(player, basket.clone().add(0, 2.4, 0), 1.35, BASKET);
             for (int i = 1; i <= 4; i++) dot(player, basket.clone().add(0, 2.65 + i * .55, 0), BASKET);
         }
+    }
+
+    private void markMandatory(Player player) {
+        var center = gate.center();
+        for (int i = -gate.postOffset(); i <= gate.postOffset(); i++) {
+            double x = center.x() + .5 - gate.forwardZ() * i;
+            double z = center.z() + .5 + gate.forwardX() * i;
+            dot(player, new Location(dropZone.getWorld(), x, gate.top() + .55, z), GATE);
+        }
+        ring(player, dropZone.clone().add(0, .4, 0), 1.7, DROP);
+        for (int height = 1; height <= 4; height++) dot(player, dropZone.clone().add(0, height, 0), DROP);
     }
 
     private static List<RoutePoint> samples(List<Location> waypoints) {

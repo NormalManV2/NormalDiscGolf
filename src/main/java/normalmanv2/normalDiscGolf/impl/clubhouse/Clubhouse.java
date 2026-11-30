@@ -10,9 +10,12 @@ import normalmanv2.normalDiscGolf.impl.gui.PracticeMenu;
 import normalmanv2.normalDiscGolf.impl.manager.flight.DiscFlightManager;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
@@ -37,17 +40,19 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.EnumMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Level;
 
 public final class Clubhouse implements Listener {
-    private record Trial(DiscModel disc, int distance) {}
+    private record Trial(DiscModel disc, PracticeTee tee, PracticeHistory history) {}
 
     private final NormalDiscGolfPlugin plugin;
     private final Map<UUID, Trial> trials = new HashMap<>();
     private final Set<UUID> flying = new HashSet<>();
+    private final Map<PracticeTee, PracticeLaneSite> lanes = new EnumMap<>(PracticeTee.class);
     private ClubhouseSite site;
 
     public Clubhouse(NormalDiscGolfPlugin plugin) { this.plugin = plugin; }
@@ -81,11 +86,45 @@ public final class Clubhouse implements Listener {
                 plugin.getLogger().info("Built the clubhouse near spawn in " + site.world().getName()
                         + " at " + site.x() + ", " + site.y() + ", " + site.z());
             }
+            if (plugin.getConfig().getBoolean("clubhouse.practice-lanes", true)) {
+                setupLane(file, yaml, PracticeTee.DRIVE);
+                setupLane(file, yaml, PracticeTee.GAP);
+            }
             refreshBoard();
             Bukkit.getScheduler().runTaskTimer(plugin, this::refreshBoard, 1200, 1200);
         } catch (IOException | InvalidConfigurationException | IllegalArgumentException failure) {
             site = null;
             plugin.getLogger().log(Level.WARNING, "Could not set up the clubhouse", failure);
+        }
+    }
+
+    private void setupLane(Path file, YamlConfiguration yaml, PracticeTee tee) {
+        String path = "practice-lanes." + tee.id();
+        try {
+            PracticeLaneSite lane;
+            var saved = yaml.getConfigurationSection(path);
+            if (saved == null) {
+                lane = PracticeLaneSite.find(site, tee);
+                if (lane == null) throw new IOException("No room beside the clubhouse");
+                yaml.set(path + ".x", lane.x());
+                yaml.set(path + ".y", lane.y());
+                yaml.set(path + ".z", lane.z());
+                saveSite(file, yaml);
+            } else {
+                if (!saved.isInt("x") || !saved.isInt("y") || !saved.isInt("z"))
+                    throw new IOException("Saved practice lane position is incomplete");
+                lane = new PracticeLaneSite(tee, site.world(), saved.getInt("x"), saved.getInt("y"), saved.getInt("z"));
+                if (!lane.fits()) throw new IOException("Saved practice lane is outside the build area");
+            }
+            if (!yaml.getBoolean(path + ".built")) {
+                lane.build();
+                yaml.set(path + ".built", true);
+                saveSite(file, yaml);
+                plugin.getLogger().info("Built the " + tee.label() + " beside the clubhouse.");
+            }
+            lanes.put(tee, lane);
+        } catch (IOException | RuntimeException failure) {
+            plugin.getLogger().log(Level.WARNING, "Could not set up the " + tee.label(), failure);
         }
     }
 
@@ -104,46 +143,101 @@ public final class Clubhouse implements Listener {
     }
 
     public boolean available() { return site != null; }
+    public boolean available(PracticeTee tee) { return site != null && (tee.putting() || lanes.containsKey(tee)); }
 
     public void visit(Player player) {
         if (!canVisit(player)) return;
         leavePractice(player.getUniqueId());
         if (player.teleport(site.entrance())) {
             refreshBoard();
-            player.sendMessage(ChatColor.GOLD + "Parkland Clubhouse · Pro Shop, Daily leaderboard, and putting green.");
+            player.sendMessage(ChatColor.GOLD + "Parkland Clubhouse · Pro Shop, Daily leaderboard, and disc practice.");
         }
     }
 
     public void openPractice(Player player) {
-        if (canVisit(player)) PracticeMenu.open(player, 0);
+        Trial trial = trials.get(player.getUniqueId());
+        if (canVisit(player)) PracticeMenu.open(player, trial == null ? PracticeTee.PUTT_8 : trial.tee());
     }
 
     public void tryDisc(Player player, DiscModel model) {
-        tryDisc(player, model, 0);
-    }
-
-    public void tryDisc(Player player, DiscModel model, int distance) {
         Trial trial = trials.get(player.getUniqueId());
-        takeTee(player, model, distance != 0 ? distance : trial == null ? 8 : trial.distance());
+        tryDisc(player, model, trial == null ? PracticeTee.PUTT_8 : trial.tee());
     }
 
-    public void takeTee(Player player, int distance) {
+    public void takeTee(Player player, PracticeTee tee) {
+        if (!canUse(player, tee)) return;
         Trial trial = trials.get(player.getUniqueId());
-        if (trial == null) {
-            if (canVisit(player)) PracticeMenu.open(player, distance);
-        } else takeTee(player, trial.disc(), distance);
+        if (trial == null) PracticeMenu.open(player, tee);
+        else tryDisc(player, trial.disc(), tee);
     }
 
-    private void takeTee(Player player, DiscModel model, int distance) {
-        if (!canVisit(player)) return;
-        if (distance != 4 && distance != 8 && distance != 12) return;
-        leavePractice(player.getUniqueId());
+    public void tryDisc(Player player, DiscModel model, PracticeTee tee) {
+        if (!canUse(player, tee)) return;
+        UUID id = player.getUniqueId();
+        Trial current = trials.get(id);
+        var history = current != null && current.tee() == tee ? current.history() : new PracticeHistory();
+        if (!moveToTee(player, tee, false)) return;
+        leavePractice(id);
         player.closeInventory();
-        if (!player.teleport(site.tee(distance))) return;
-        trials.put(player.getUniqueId(), new Trial(model, distance));
-        player.sendMessage(ChatColor.AQUA + "Trying " + model.displayName() + " from " + distance + " blocks.");
-        player.sendMessage(ChatColor.GRAY + "Right-click a tee sign or use /throwdisc to aim again. Use /ndg practice to change discs.");
+        trials.put(id, new Trial(model, tee, history));
+        player.sendMessage(ChatColor.AQUA + "Trying " + model.displayName() + " from " + tee.distance() + " blocks.");
+        player.sendMessage(ChatColor.GRAY + "Use /ndg practice repeat to re-tee or /ndg practice compare to see your last two paths.");
         aim(player, new String[0]);
+    }
+
+    public void repeat(Player player) {
+        if (!canVisit(player)) return;
+        UUID id = player.getUniqueId();
+        Trial trial = trials.get(id);
+        if (trial == null) {
+            player.sendMessage(ChatColor.YELLOW + "Choose a trial disc with /ndg practice first.");
+            return;
+        }
+        if (flying.contains(id)) {
+            player.sendMessage(ChatColor.YELLOW + "Wait for your practice disc to land.");
+            return;
+        }
+        if (!moveToTee(player, trial.tee(), true)) return;
+        player.closeInventory();
+        aim(player, new String[]{trial.disc().id(), trial.history().technique()});
+    }
+
+    public void compare(Player player) {
+        if (!canVisit(player)) return;
+        Trial trial = trials.get(player.getUniqueId());
+        if (trial == null || !trial.history().ready()) {
+            player.sendMessage(ChatColor.YELLOW + "Complete two practice throws from the same tee to compare their paths.");
+            return;
+        }
+        player.closeInventory();
+        trial.history().show(player, plugin);
+    }
+
+    private boolean canUse(Player player, PracticeTee tee) {
+        if (!canVisit(player)) return false;
+        if (available(tee)) return true;
+        player.sendMessage(ChatColor.YELLOW + "The " + tee.label() + " is unavailable on this server.");
+        return false;
+    }
+
+    private Location teeLocation(PracticeTee tee) {
+        return tee.putting() ? site.tee(tee.distance()) : lanes.get(tee).tee();
+    }
+
+    private boolean moveToTee(Player player, PracticeTee tee, boolean keepAim) {
+        Location destination = teeLocation(tee);
+        Block feet = destination.getBlock();
+        if (!feet.getRelative(BlockFace.DOWN).getType().isSolid() || !feet.isPassable()
+                || !feet.getRelative(BlockFace.UP).isPassable() || feet.isLiquid()) {
+            player.sendMessage(ChatColor.YELLOW + "This practice tee is obstructed or damaged.");
+            return false;
+        }
+        if (keepAim) {
+            var aim = player.getLocation();
+            destination.setYaw(aim.getYaw());
+            destination.setPitch(aim.getPitch());
+        }
+        return player.teleport(destination);
     }
 
     public boolean aim(Player player, String[] args) {
@@ -151,7 +245,7 @@ public final class Clubhouse implements Listener {
         Trial trial = trials.get(id);
         if (trial == null) return false;
         if (!atTee(player)) {
-            player.sendMessage(ChatColor.YELLOW + "Return to a practice tee with /ndg practice tee " + trial.distance() + ".");
+            player.sendMessage(ChatColor.YELLOW + "Return to your practice tee with /ndg practice repeat.");
             return true;
         }
         if (flying.contains(id)) {
@@ -167,7 +261,8 @@ public final class Clubhouse implements Listener {
             player.sendMessage(ChatColor.RED + "Unknown throw technique. Use backhand or forehand.");
             return true;
         }
-        ThrowMechanicImpl.forPractice(id, plugin, trial.disc().createDisc(), technique);
+        trial.history().stop();
+        ThrowMechanicImpl.forPractice(id, plugin, trial.disc().createDisc(), technique, trial.tee().putting());
         player.sendMessage(ChatColor.GREEN + "Practice meter started for " + trial.disc().displayName() + ".");
         return true;
     }
@@ -175,27 +270,35 @@ public final class Clubhouse implements Listener {
     public boolean atTee(Player player) {
         Trial trial = trials.get(player.getUniqueId());
         return trial != null && site != null && player.getWorld().equals(site.world())
-                && player.getLocation().distanceSquared(site.tee(trial.distance())) <= 2.25
+                && player.getLocation().distanceSquared(teeLocation(trial.tee())) <= 2.25
                 && DiscFlightResolver.findActiveRound(player) == null;
     }
 
     public void preview(Player player, ThrowMechanicImpl mechanic) {
-        if (site != null) DiscFlightEngine.previewPractice(player, mechanic, site.basket(), site.flightBounds());
+        Trial trial = trials.get(player.getUniqueId());
+        if (trial == null || site == null) return;
+        PracticeLaneSite lane = lanes.get(trial.tee());
+        DiscFlightEngine.previewPractice(player, mechanic, teeLocation(trial.tee()),
+                lane == null ? site.basket() : lane.basket(), lane == null ? site.flightBounds() : lane.flightBounds());
     }
 
     public boolean release(Player player, ThrowMechanicImpl mechanic) {
         UUID id = player.getUniqueId();
         if (!atTee(player) || !flying.add(id)) return false;
         Trial trial = trials.get(id);
+        PracticeLaneSite lane = lanes.get(trial.tee());
+        var basket = lane == null ? site.basket() : lane.basket();
         try {
-            DiscFlightEngine.launchPractice(player, mechanic, site.basket(), site.flightBounds(), () ->
-                    player.isOnline() && trials.get(id) == trial && player.getWorld().equals(site.world()), goal -> {
+            DiscFlightEngine.launchPractice(player, mechanic, teeLocation(trial.tee()), basket,
+                    lane == null ? site.flightBounds() : lane.flightBounds(), () ->
+                    player.isOnline() && trials.get(id) == trial && player.getWorld().equals(site.world()), result -> {
                 flying.remove(id);
-                if (!goal) {
+                if (result == null) return;
+                trial.history().record(trial.disc().displayName(), mechanic.getThrowTechnique(), result);
+                if (!result.goal()) {
                     player.sendMessage(ChatColor.GRAY + "Practice disc landed. Aim again from the tee.");
                     return;
                 }
-                var basket = site.basket();
                 basket.getWorld().playSound(basket, Sound.BLOCK_CHAIN_HIT, .8f, 1.3f);
                 basket.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, basket, 14, .35, .4, .35, .03);
                 player.sendMessage(ChatColor.GREEN + "Practice basket! Aim again from the tee.");
@@ -210,7 +313,9 @@ public final class Clubhouse implements Listener {
     }
 
     public boolean leavePractice(UUID id) {
-        if (trials.remove(id) == null) return false;
+        Trial trial = trials.remove(id);
+        if (trial == null) return false;
+        trial.history().stop();
         plugin.cancelMeter(id);
         if (flying.remove(id)) DiscFlightManager.cleanupPlayer(id);
         return true;
@@ -254,7 +359,13 @@ public final class Clubhouse implements Listener {
     @EventHandler public void interact(PlayerInteractEvent event) {
         if (site == null || event.getHand() != EquipmentSlot.HAND || event.getAction() != Action.RIGHT_CLICK_BLOCK
                 || event.getClickedBlock() == null || plugin.released(event)) return;
-        int station = site.station(event.getClickedBlock());
+        var block = event.getClickedBlock();
+        for (var lane : lanes.values()) if (lane.isTeeSign(block)) {
+            event.setCancelled(true);
+            takeTee(event.getPlayer(), lane.lane());
+            return;
+        }
+        int station = site.station(block);
         if (station == 0) return;
         event.setCancelled(true);
         Player player = event.getPlayer();
@@ -262,7 +373,7 @@ public final class Clubhouse implements Listener {
             case -1 -> player.performCommand("ndg shop");
             case -2 -> { refreshBoard(); player.performCommand("ndg daily"); }
             case -3 -> openPractice(player);
-            default -> takeTee(player, station);
+            default -> takeTee(player, PracticeTee.parse(Integer.toString(station)));
         }
     }
 
@@ -274,15 +385,19 @@ public final class Clubhouse implements Listener {
     @EventHandler public void quit(PlayerQuitEvent event) { leavePractice(event.getPlayer().getUniqueId()); }
     @EventHandler public void changedWorld(PlayerChangedWorldEvent event) { leavePractice(event.getPlayer().getUniqueId()); }
     @EventHandler public void breakBlock(BlockBreakEvent event) {
-        if (site != null && site.owns(event.getBlock()) && !event.getPlayer().isOp()) event.setCancelled(true);
+        if (!event.getPlayer().isOp() && owns(event.getBlock())) event.setCancelled(true);
     }
     @EventHandler public void placeBlock(BlockPlaceEvent event) {
-        if (site != null && site.owns(event.getBlock()) && !event.getPlayer().isOp()) event.setCancelled(true);
+        if (!event.getPlayer().isOp() && owns(event.getBlock())) event.setCancelled(true);
     }
     @EventHandler public void explosion(EntityExplodeEvent event) {
-        if (site != null) event.blockList().removeIf(site::owns);
+        event.blockList().removeIf(this::owns);
     }
     @EventHandler public void explosion(BlockExplodeEvent event) {
-        if (site != null) event.blockList().removeIf(site::owns);
+        event.blockList().removeIf(this::owns);
+    }
+
+    private boolean owns(Block block) {
+        return site != null && (site.owns(block) || lanes.values().stream().anyMatch(lane -> lane.owns(block)));
     }
 }

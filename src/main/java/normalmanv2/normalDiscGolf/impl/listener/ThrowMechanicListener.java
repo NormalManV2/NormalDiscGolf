@@ -6,9 +6,12 @@ import normalmanv2.normalDiscGolf.impl.event.ThrowMechanicEvent;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
 import normalmanv2.normalDiscGolf.impl.manager.flight.DiscFlightManager;
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.player.PlayerAnimationEvent;
+import org.bukkit.event.player.PlayerAnimationType;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -58,11 +61,26 @@ public class ThrowMechanicListener implements Listener {
 
         releases.add(event);
         event.setCancelled(true);
-        if (!mechanic.click(event.getPlayer())) return;
-        this.activeMechanics.remove(playerId);
+        finishClick(event.getPlayer(), mechanic);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onPracticeSwing(PlayerAnimationEvent event) {
+        if (event.getAnimationType() != PlayerAnimationType.ARM_SWING) return;
+        Player player = event.getPlayer();
+        var mechanic = activeMechanics.get(player.getUniqueId());
+        if (mechanic == null || !mechanic.isPractice() || mechanic.isDisposed()) return;
+        // A swing that targets another player may not fire PlayerInteractEvent.
+        event.setCancelled(true);
+        finishClick(player, mechanic);
+    }
+
+    private void finishClick(Player player, ThrowMechanicImpl mechanic) {
+        if (!mechanic.click(player)) return;
+        this.activeMechanics.remove(player.getUniqueId());
         mechanic.dispose();
 
-        if (mechanic.isPractice()) NDGManager.getInstance().getClubhouse().release(event.getPlayer(), mechanic);
+        if (mechanic.isPractice()) NDGManager.getInstance().getClubhouse().release(player, mechanic);
         else Bukkit.getPluginManager().callEvent(new DiscThrowEvent(mechanic));
     }
 

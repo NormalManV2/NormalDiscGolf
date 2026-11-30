@@ -3,6 +3,7 @@ package normalmanv2.normalDiscGolf.impl.round;
 import normalmanv2.normalDiscGolf.impl.util.Bounds;
 import normalmanv2.normalDiscGolf.api.round.GameRound;
 import normalmanv2.normalDiscGolf.api.team.Team;
+import normalmanv2.normalDiscGolf.impl.NDGManager;
 import normalmanv2.normalDiscGolf.impl.course.CourseImpl;
 import org.bukkit.*;
 import org.bukkit.entity.Player;
@@ -14,23 +15,35 @@ import java.util.*;
 /** Short, skippable flyover. The player's location is the camera; every exit restores state. */
 public final class RoundPresentation {
     private static final Map<UUID, Preview> PREVIEWS = new HashMap<>();
-    private record Preview(String roundId, Player player, Location destination, GameMode mode, boolean allowFlight,
+    private record Preview(RoundImpl round, Player player, Location destination, GameMode mode, boolean allowFlight,
                            boolean flying, String guidance, BukkitTask task) {}
     private RoundPresentation() {}
     public static boolean isPreviewing(Player player) { return PREVIEWS.containsKey(player.getUniqueId()); }
-    public static boolean isPreviewing(GameRound round) { return PREVIEWS.values().stream().anyMatch(p -> p.roundId().equals(round.getId())); }
+    public static boolean isPreviewing(GameRound round) { return PREVIEWS.values().stream().anyMatch(p -> p.round() == round); }
     static String previewGuidance(Player player) {
         Preview preview = PREVIEWS.get(player.getUniqueId());
         return preview == null ? null : preview.guidance();
     }
-    public static void teleportToCurrentTee(Plugin plugin, Player player, GameRound round, boolean preview) {
+    public static boolean placePlayersAtCurrentTee(Plugin plugin, RoundImpl round, boolean preview) {
+        for (Team team : round.getTeams()) for (UUID id : team.getTeamMembers()) {
+            Player player = Bukkit.getPlayer(id);
+            if (player != null && !teleportToCurrentTee(plugin, player, round, preview)) {
+                reportBlockedTee(round, player);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean teleportToCurrentTee(Plugin plugin, Player player, RoundImpl round, boolean preview) {
         cancel(player);
-        if (round.isOver() || !round.containsPlayer(player.getUniqueId())) return;
-        World world = ((RoundImpl) round).world();
-        if (world == null) return;
-        if (preview && !((RoundImpl) round).getCourse().isCustom() && plugin.getConfig().getBoolean("preview.enabled", true))
-            playHolePreview(plugin, player, round);
-        else player.teleport(teePosition(round, player, world));
+        if (round.isOver() || !round.containsPlayer(player.getUniqueId())) return false;
+        World world = round.world();
+        if (world == null) return false;
+        Location destination = teePosition(round, player, world);
+        if (preview && !round.getCourse().isCustom() && plugin.getConfig().getBoolean("preview.enabled", true)
+                && playHolePreview(plugin, player, round, destination)) return true;
+        return moveToCourse(player, destination);
     }
     public static Location getGroundedCurrentTee(GameRound round, World world) {
         return ((CourseImpl)round.getCourse()).tee(world, round.getCurrentHole());
@@ -51,37 +64,58 @@ public final class RoundPresentation {
             }
         }
     }
-    public static void playHolePreview(Plugin plugin, Player player, GameRound round) {
-        cancel(player);
-        if (round.isOver() || !player.isOnline()) return;
-        var impl = (RoundImpl)round;
-        CourseImpl course = impl.getCourse();
+    private static boolean playHolePreview(Plugin plugin, Player player, RoundImpl round, Location destination) {
+        CourseImpl course = round.getCourse();
         int hole = round.getCurrentHole();
-        World world = impl.world();
-        if (world == null || course.isCustom()) return;
-        Location destination = teePosition(round, player, world);
-        HoleFlyover flyover = impl.play().flyover(world, hole);
+        HoleFlyover flyover = round.play().flyover(destination.getWorld(), hole);
         int ticks = Bounds.clamp(plugin.getConfig().getInt("preview.seconds", 6), 2, 10) * 20;
         GameMode mode = player.getGameMode();
         boolean allowFlight = player.getAllowFlight(), flying = player.isFlying();
+        if (!moveToCourse(player, flyover.frame(0))) return false;
         player.setGameMode(GameMode.SPECTATOR);
-        player.teleport(flyover.frame(0));
         player.sendTitle("§aHole " + (hole + 1) + " • " + course.grid().holeName(hole),
                 "§f" + flyover.subtitle(), 5, Math.min(60, ticks - 15), 10);
         BukkitTask task = new BukkitRunnable() {
-            private int elapsed;
+            private int elapsed = 1;
             public void run() {
-                if (!player.isOnline() || round.isOver() || !round.containsPlayer(player.getUniqueId()) || round.getCurrentHole() != hole || elapsed >= ticks) {
-                    RoundPresentation.cancel(player); return;
+                if (!player.isOnline() || round.isOver() || !round.containsPlayer(player.getUniqueId()) || round.getCurrentHole() != hole) {
+                    RoundPresentation.cancel(player);
+                    return;
+                }
+                if (elapsed >= ticks) {
+                    skip(player);
+                    return;
                 }
                 double progress = elapsed / (double)(ticks - 1);
                 Location camera = flyover.frame(progress);
-                player.teleport(camera);
+                if (!moveToCourse(player, camera)) {
+                    skip(player);
+                    return;
+                }
                 if (elapsed++ % 8 == 0) flyover.markRoute(player, camera, progress);
             }
         }.runTaskTimer(plugin, 1L, 1L);
-        PREVIEWS.put(player.getUniqueId(), new Preview(round.getId(), player, destination, mode, allowFlight, flying,
+        PREVIEWS.put(player.getUniqueId(), new Preview(round, player, destination, mode, allowFlight, flying,
                 flyover.guidance(), task));
+        return true;
+    }
+
+    private static boolean moveToCourse(Player player, Location destination) {
+        return player.teleport(destination) && player.getWorld() == destination.getWorld();
+    }
+
+    public static void skip(Player player) {
+        Preview preview = PREVIEWS.get(player.getUniqueId());
+        if (preview == null) return;
+        cancel(player);
+        if (!moveToCourse(player, preview.destination())) {
+            reportBlockedTee(preview.round(), player);
+            NDGManager.getInstance().getRoundHandler().cancelRound(preview.round());
+        }
+    }
+
+    private static void reportBlockedTee(RoundImpl round, Player player) {
+        round.play().message(ChatColor.RED + "Could not move " + player.getName() + " to the tee. You can queue again.");
     }
     public static void cancel(Player player) {
         Preview preview = PREVIEWS.remove(player.getUniqueId());
@@ -92,7 +126,6 @@ public final class RoundPresentation {
         player.setGameMode(preview.mode());
         player.setAllowFlight(preview.allowFlight());
         player.setFlying(preview.allowFlight() && preview.flying());
-        player.teleport(preview.destination());
     }
     public static Location teePosition(GameRound round, Player player, World world) {
         var impl = (RoundImpl)round;
@@ -160,7 +193,7 @@ public final class RoundPresentation {
 
     public static void cancelRound(GameRound round) {
         for (Preview preview : new ArrayList<>(PREVIEWS.values()))
-            if (preview.roundId().equals(round.getId())) cancel(preview.player());
+            if (preview.round() == round) cancel(preview.player());
     }
     public static void cancelAll() { for (Preview preview : new ArrayList<>(PREVIEWS.values())) cancel(preview.player()); }
 }

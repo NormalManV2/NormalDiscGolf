@@ -39,7 +39,21 @@ public final class RoundSummaryMenu extends InventoryGUI {
         }
         getInventory().setItem(27, ShopItems.icon(Material.ARROW, ChatColor.YELLOW + "Close"));
         getInventory().setItem(31, ShopItems.icon(Material.PAPER, ChatColor.AQUA + "Show in Chat"));
-        getInventory().setItem(35, ShopItems.icon(Material.EMERALD, ChatColor.GREEN + "Play Another Round"));
+        var featured = summary.featuredResult();
+        if (featured == null) {
+            getInventory().setItem(35, ShopItems.icon(Material.EMERALD, ChatColor.GREEN + "Play Another Round"));
+        } else {
+            getInventory().setItem(21, ShopItems.icon(Material.GOLD_INGOT, ChatColor.GOLD + "Weekly Placement",
+                    ChatColor.GRAY + "Week of " + featured.week() + " UTC", ChatColor.WHITE + featured.weeklyResult()));
+            getInventory().setItem(23, ShopItems.icon(Material.CLOCK, ChatColor.AQUA + "Challenge Personal Best",
+                    ChatColor.WHITE + featured.personalResult()));
+            getInventory().setItem(29, ShopItems.icon(Material.BOOK, ChatColor.AQUA + "View Challenge Leaderboard",
+                    ChatColor.GRAY + "See the standings for this round's week"));
+            getInventory().setItem(35, isCurrentChallengeWeek()
+                    ? ShopItems.icon(Material.EMERALD, ChatColor.GREEN + "Retry Featured Challenge",
+                            ChatColor.GRAY + "Queue this layout again", ChatColor.GRAY + "Party leaders queue for their group")
+                    : ShopItems.icon(Material.EMERALD, ChatColor.GREEN + "View Current Challenge"));
+        }
         if (summary.generatedCourse() != null) {
             try {
                 courseSaved = NDGManager.getInstance().getCourseLibrary()
@@ -56,6 +70,11 @@ public final class RoundSummaryMenu extends InventoryGUI {
         if (!event.isLeftClick() || !(event.getWhoClicked() instanceof Player player)) return;
         switch (event.getRawSlot()) {
             case 27 -> ShopItems.navigate(player, getInventory(), player::closeInventory);
+            case 29 -> {
+                if (summary.featuredResult() != null) ShopItems.navigate(player, getInventory(), () -> player.performCommand(
+                        isCurrentChallengeWeek() ? "ndg featured challenge"
+                                : "ndg featured challenge archive " + summary.featuredResult().week()));
+            }
             case 31 -> ShopItems.navigate(player, getInventory(), () -> {
                 player.closeInventory();
                 summary.sendTo(player);
@@ -63,9 +82,17 @@ public final class RoundSummaryMenu extends InventoryGUI {
             case 33 -> {
                 if (summary.generatedCourse() != null) ShopItems.navigate(player, getInventory(), () -> saveCourse(player));
             }
-            case 35 -> ShopItems.navigate(player, getInventory(), () -> player.performCommand("ndg menu"));
+            case 35 -> ShopItems.navigate(player, getInventory(), () -> {
+                if (summary.featuredResult() == null) player.performCommand("ndg menu");
+                else if (isCurrentChallengeWeek()) player.performCommand("ndg featured challenge play " + summary.featuredResult().week());
+                else player.performCommand("ndg featured challenge");
+            });
             default -> { }
         }
+    }
+
+    private boolean isCurrentChallengeWeek() {
+        return NDGManager.getInstance().getFeaturedChallenge().isCurrentWeek(summary.featuredResult().week());
     }
 
     private void renderSaveButton() {

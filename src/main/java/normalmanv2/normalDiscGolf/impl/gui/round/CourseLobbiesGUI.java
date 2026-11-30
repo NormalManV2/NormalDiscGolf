@@ -23,6 +23,7 @@ import org.bukkit.scheduler.BukkitTask;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 final class CourseLobbiesGUI extends InventoryGUI {
@@ -30,7 +31,7 @@ final class CourseLobbiesGUI extends InventoryGUI {
     private final RoundFormat format;
     private final RoundQueueManager queue = NDGManager.getInstance().getRoundQueueManager();
     private List<RoundQueueManager.Lobby> displayed;
-    private boolean queued;
+    private String currentLobby;
     private int page;
     private CourseTerrain selectedTerrain;
     private int presetPage;
@@ -58,10 +59,10 @@ final class CourseLobbiesGUI extends InventoryGUI {
             return;
         }
         List<RoundQueueManager.Lobby> lobbies = queue.lobbies(format);
-        boolean inQueue = queue.isPlayerQueued(player.getUniqueId());
-        if (!force && lobbies.equals(displayed) && inQueue == queued) return;
+        String selectedLobby = lobbyId(player);
+        if (!force && lobbies.equals(displayed) && Objects.equals(selectedLobby, currentLobby)) return;
         displayed = lobbies;
-        queued = inQueue;
+        currentLobby = selectedLobby;
         int pages = Math.max(1, (lobbies.size() + ROOMS_PER_PAGE - 1) / ROOMS_PER_PAGE);
         page = Bounds.clamp(page, 0, pages - 1);
         buttonMap.clear();
@@ -75,7 +76,7 @@ final class CourseLobbiesGUI extends InventoryGUI {
             lore.add("&e" + lobby.status());
             lore.add("&f" + lobby.players().size() + " / " + lobby.capacity() + " queued");
             lobby.players().forEach(name -> lore.add("&7" + name));
-            lore.add("&aClick to join this lobby");
+            lore.add(lobby.id().equals(currentLobby) ? "&bYour current lobby" : "&aClick to join this lobby");
             button(i % ROOMS_PER_PAGE, icon(lobby.terrain()), "&a" + lobby.terrain().label() + " Lobby",
                     viewer -> queue(viewer, " " + lobby.id()), lore.toArray(String[]::new));
         }
@@ -97,7 +98,7 @@ final class CourseLobbiesGUI extends InventoryGUI {
         button(45, Material.ARROW, "&eBack to modes",
                 viewer -> NDGManager.getInstance().getGuiManager().openGUI(new RoundPickerGUI(), viewer));
         if (page > 0) button(46, Material.ARROW, "&ePrevious page", viewer -> { page--; redraw(viewer, true); });
-        if (queued) button(47, Material.BARRIER, "&cLeave queue", viewer -> {
+        if (currentLobby != null) button(47, Material.BARRIER, "&cLeave queue", viewer -> {
             viewer.performCommand("ndg leave");
             redraw(viewer, true);
         });
@@ -165,9 +166,14 @@ final class CourseLobbiesGUI extends InventoryGUI {
     private static String holeCount(int holes) { return holes + (holes == 1 ? " hole" : " holes"); }
 
     private void queue(Player player, String selection) {
+        String before = lobbyId(player);
         player.performCommand("ndg queue " + format.id() + selection);
-        if (queue.isPlayerQueued(player.getUniqueId())) player.closeInventory();
+        if (!Objects.equals(before, lobbyId(player))) player.closeInventory();
         else redraw(player, true);
+    }
+
+    private String lobbyId(Player player) {
+        return queue.getQueuedRound(player.getUniqueId()).map(round -> round.getId()).orElse(null);
     }
 
     private void button(int slot, Material icon, String title, Consumer<Player> action, String... lore) {

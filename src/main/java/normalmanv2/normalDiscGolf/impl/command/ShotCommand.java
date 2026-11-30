@@ -3,6 +3,7 @@ package normalmanv2.normalDiscGolf.impl.command;
 import normalmanv2.normalDiscGolf.NormalDiscGolfPlugin;
 import normalmanv2.normalDiscGolf.impl.disc.ShotSetup;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
+import normalmanv2.normalDiscGolf.impl.gui.ShotSetupMenu;
 import normalmanv2.normalDiscGolf.impl.round.RoundImpl;
 import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
@@ -30,15 +31,22 @@ final class ShotCommand {
         ShotSetup current = play.setup(player.getUniqueId());
         if (args.length == 1) {
             show(player, current);
+            player.sendMessage(ChatColor.GRAY + "/ndg shot menu - Open the shot setup panel.");
             player.sendMessage(ChatColor.GRAY + "/ndg shot stance <" + String.join("|", values("stance")) + ">");
             player.sendMessage(ChatColor.GRAY + "/ndg shot angle <flat|hyzer|anhyzer>, timing <on|off>, preview <on|off>, wind");
             player.sendMessage(ChatColor.GRAY + "/ndg shot cancel - Close the aiming meter.");
             return;
         }
         String option = args[1].toLowerCase(Locale.ROOT);
+        if (option.equals("menu") && args.length == 2) {
+            ShotSetupMenu.open(player, round);
+            return;
+        }
         if (option.equals("wind") && args.length == 2) {
             var personal = NDGManager.getInstance().getPlayerDataManager().getOrCreatePlayerData(player.getUniqueId()).getSkills();
-            player.sendMessage(ChatColor.AQUA + play.wind().description(play.effectiveSkills(personal).getWindReading().getLevel()));
+            var wind = play.wind();
+            player.sendMessage(ChatColor.AQUA + wind.description(play.effectiveSkills(personal).getWindReading().getLevel())
+                    + " • Relative to aim: " + wind.relativeDirection(player.getLocation().getYaw()));
             return;
         }
         if (args.length != 3) {
@@ -52,9 +60,9 @@ final class ShotCommand {
         }
         ShotSetup next = switch (option) {
             case "angle" -> current.withAngle(ShotSetup.Angle.valueOf(value.toUpperCase(Locale.ROOT)));
-            case "stance" -> new ShotSetup(current.angle(), ShotSetup.Stance.valueOf(value.toUpperCase(Locale.ROOT)), current.timing(), current.preview());
-            case "timing" -> new ShotSetup(current.angle(), current.stance(), value.equals("on"), current.preview());
-            case "preview" -> new ShotSetup(current.angle(), current.stance(), current.timing(), value.equals("on"));
+            case "stance" -> current.withStance(ShotSetup.Stance.valueOf(value.toUpperCase(Locale.ROOT)));
+            case "timing" -> current.withTiming(value.equals("on"));
+            case "preview" -> current.withPreview(value.equals("on"));
             default -> throw new IllegalArgumentException(option);
         };
         if (!next.equals(current)) play.setSetup(player.getUniqueId(), next);
@@ -63,7 +71,7 @@ final class ShotCommand {
 
     static List<String> complete(String[] args) {
         return switch (args.length) {
-            case 2 -> List.of("angle", "stance", "timing", "preview", "wind", "cancel");
+            case 2 -> List.of("menu", "angle", "stance", "timing", "preview", "wind", "cancel");
             case 3 -> values(args[1].toLowerCase(Locale.ROOT));
             default -> List.of();
         };

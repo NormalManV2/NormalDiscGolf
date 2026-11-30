@@ -4,17 +4,19 @@ import normalmanv2.normalDiscGolf.impl.course.library.SavedCourse;
 import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.OptionalDouble;
 
 public record RoundSummary(String roundLabel, String scoreLine, RoundAnalytics.Stats stats, boolean markedFairways,
-                           SavedCourse generatedCourse) {
+                           SavedCourse generatedCourse, FeaturedResult featuredResult) {
     public RoundSummary(String roundLabel, String scoreLine, RoundAnalytics.Stats stats, boolean markedFairways) {
-        this(roundLabel, scoreLine, stats, markedFairways, null);
+        this(roundLabel, scoreLine, stats, markedFairways, null, null);
     }
     public record Metric(String name, String value) {}
+    public record FeaturedResult(LocalDate week, String weeklyResult, String personalResult) {}
 
     public void sendTo(Player player) {
         player.sendMessage(ChatColor.GOLD + header());
@@ -26,6 +28,11 @@ public record RoundSummary(String roundLabel, String scoreLine, RoundAnalytics.S
     public List<String> detailLines() {
         var lines = new ArrayList<String>();
         lines.add(scoreLine);
+        if (featuredResult != null) {
+            lines.add("Challenge week of " + featuredResult.week() + " UTC");
+            lines.add(featuredResult.weeklyResult());
+            lines.add(featuredResult.personalResult());
+        }
         for (Metric metric : metrics()) lines.add(metric.name() + ": " + metric.value());
         return List.copyOf(lines);
     }

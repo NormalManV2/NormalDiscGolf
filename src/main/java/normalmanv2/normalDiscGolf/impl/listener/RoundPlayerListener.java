@@ -54,7 +54,7 @@ public final class RoundPlayerListener implements Listener {
         else if (round.play().usesRoulette())
             player.sendMessage("§dDisc Roulette. Each turn draws a disc from your bag. Right-click it to aim, then click to release.");
         else player.sendMessage("§aChoose a disc, right-click to aim, then click to release. Swap hands changes backhand / forehand.");
-        player.sendMessage("§7Sneak + swap hands cycles the release angle. Use /ndg shot for putting, timing, preview and wind.");
+        player.sendMessage("§7Sneak + swap hands cycles the release angle. Open Shot Setup in the round bag or use /ndg shot menu.");
     }
 
     private static ItemStack kitDisc(Player player, DiscModel model) {
@@ -148,7 +148,7 @@ public final class RoundPlayerListener implements Listener {
         if (NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class).released(event)) return;
         if (event.getHand()!=org.bukkit.inventory.EquipmentSlot.HAND || (event.getAction()!=org.bukkit.event.block.Action.RIGHT_CLICK_AIR && event.getAction()!=org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK)) return;
         Player player=event.getPlayer(); RoundImpl round=round(player);
-        if (round==null || event.getItem()==null) return;
+        if (round==null || event.getItem()==null || !event.getItem().hasItemMeta()) return;
         String action=event.getItem().getItemMeta().getPersistentDataContainer().get(key(),PersistentDataType.STRING);
         if (action==null) return;
         event.setCancelled(true);
@@ -180,7 +180,7 @@ public final class RoundPlayerListener implements Listener {
     @EventHandler public void sneak(PlayerToggleSneakEvent event) {
         if (!event.isSneaking()) return;
         Player player = event.getPlayer();
-        if (RoundPresentation.isPreviewing(player)) RoundPresentation.cancel(player);
+        RoundPresentation.skip(player);
         RoundImpl round = round(player);
         if (round != null) round.play().spectating().skip(player.getUniqueId());
     }
@@ -214,7 +214,10 @@ public final class RoundPlayerListener implements Listener {
         if (NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class).cancelMeter(player.getUniqueId()))
             player.sendMessage(ChatColor.YELLOW + "Aim cancelled. Your lie and turn are unchanged.");
     }
-    @EventHandler public void inventory(InventoryClickEvent event) { if(event.getWhoClicked() instanceof Player p && round(p)!=null) event.setCancelled(true); }
+    @EventHandler public void inventory(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player player && round(player) != null
+                && !NDGManager.getInstance().getGuiManager().manages(event.getInventory())) event.setCancelled(true);
+    }
     @EventHandler public void drag(InventoryDragEvent event) { if(event.getWhoClicked() instanceof Player p && round(p)!=null) event.setCancelled(true); }
     @EventHandler public void pickup(EntityPickupItemEvent event) { if(event.getEntity() instanceof Player p && round(p)!=null) event.setCancelled(true); }
     @EventHandler public void damage(EntityDamageEvent event) { if(event.getEntity() instanceof Player p && round(p)!=null) event.setCancelled(true); }

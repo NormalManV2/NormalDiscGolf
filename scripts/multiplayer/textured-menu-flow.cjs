@@ -67,7 +67,7 @@ async function main() {
   await until(() => hasModel(textured, 37, 'gui/clubhouse'), 'clubhouse visit uses the new icon')
   await open(textured, () => textured.bot.clickWindow(51,0,0), 'Disc Golf Guide', true)
   await until(() => hasModel(textured, 20, 'gui/basket'), 'the guide has the practice tile')
-  await open(textured, () => textured.bot.clickWindow(20,0,0), 'Putting Green', true)
+  await open(textured, () => textured.bot.clickWindow(20,0,0), 'Practice Lanes', true)
   await until(() => hasModel(textured, 10, 'starter-putter'), 'practice keeps the disc model')
   await open(textured, () => command(textured, 'menu'), 'Round Picker', true)
   await until(() => hasModel(textured, 11, 'gui/rounds'), 'FFA uses the new flag icon')

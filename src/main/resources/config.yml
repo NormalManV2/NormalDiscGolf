@@ -29,10 +29,14 @@ disc-shop:
 clubhouse:
   # Build the shop, Daily board, and practice green near the overworld spawn.
   enabled: true
+  # Add the driving lane and wooded gap alongside the putting green. Requires a restart.
+  practice-lanes: true
 course:
   # Set to a name under profiles to override these base settings, or leave blank.
   profile: ""
   holes: 18
+  # Use marked mandatory gates on eligible Woodland and Desert holes in new rounds.
+  mandatory-routes: true
   # Use one terrain ID instead of random to keep the same environment across rounds.
   terrain: random
   enabled-terrains: [woodland, mountain, desert, island, nether, sky]

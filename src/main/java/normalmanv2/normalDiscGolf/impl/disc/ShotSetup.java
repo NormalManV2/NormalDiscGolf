@@ -27,6 +27,9 @@ public record ShotSetup(Angle angle, Stance stance, boolean timing, boolean prev
     }
 
     public ShotSetup withAngle(Angle value) { return new ShotSetup(value, stance, timing, preview); }
+    public ShotSetup withStance(Stance value) { return new ShotSetup(angle, value, timing, preview); }
+    public ShotSetup withTiming(boolean value) { return new ShotSetup(angle, stance, value, preview); }
+    public ShotSetup withPreview(boolean value) { return new ShotSetup(angle, stance, timing, value); }
 
     public boolean usesPutting(boolean putter, double distance) {
         return putter && distance <= PUTTING_RANGE && stance == Stance.PUTT;

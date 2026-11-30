@@ -4,6 +4,7 @@ import normalmanv2.normalDiscGolf.impl.util.BukkitCompatibility;
 import normalmanv2.normalDiscGolf.common.division.Division;
 import normalmanv2.normalDiscGolf.impl.course.grid.CourseGrid;
 import normalmanv2.normalDiscGolf.impl.course.grid.CourseTerrain;
+import normalmanv2.normalDiscGolf.impl.course.grid.MandatoryGate;
 import normalmanv2.normalDiscGolf.impl.course.grid.ParklandHole;
 import normalmanv2.normalDiscGolf.impl.course.tile.TileTypes;
 import org.bukkit.*;
@@ -15,12 +16,14 @@ import org.bukkit.util.Vector;
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.*;
 
 /** Decorates outside guaranteed open lanes; tees and baskets have exact, shared anchors. */
 public final class ObstacleGenerator {
     private static final Method ASYNC_CHUNK_LOAD = asyncChunkMethod();
     private static final int CHUNKS_AHEAD = 24;
+    private static final long PROGRESS_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(30);
     private final CourseGrid grid;
     public ObstacleGenerator(CourseGrid grid, Division division) { this.grid = grid; }
     public void generateObstacles(World world) {
@@ -40,8 +43,10 @@ public final class ObstacleGenerator {
             int index;
             int requested;
             int hole;
+            long lastProgressNanos = System.nanoTime();
             public void run() {
                 try {
+                    int previous = index + hole;
                     long deadline = System.nanoTime() + 6_000_000L;
                     while (ASYNC_CHUNK_LOAD != null && requested < Math.min(total, index + CHUNKS_AHEAD)
                             && System.nanoTime() < deadline) {
@@ -59,16 +64,21 @@ public final class ObstacleGenerator {
                             var chunk = chunks.get(index);
                             if (chunk == null || !chunk.isDone()) break;
                             chunk.join();
-                            // Keep the chunk ready for tee placement and lane validation at the end.
-                            if (!world.isChunkLoaded(x, z)) {
-                                chunks.put(index, requestChunk(world, x, z));
-                                break;
-                            }
+                            // A completed prefetch can unload before this tick. The ticket reloads it
+                            // if needed and keeps it available through tee placement and lane validation.
                             world.addPluginChunkTicket(x, z, plugin);
                             chunks.remove(index);
                         }
                         decorate(world, x, z);
                         index++;
+                    }
+                    long now = System.nanoTime();
+                    if (index + hole != previous) {
+                        lastProgressNanos = now;
+                    } else if (now - lastProgressNanos >= PROGRESS_TIMEOUT_NANOS) {
+                        String step = index < total ? "chunk (" + index / grid.getDepth() + ", "
+                                + index % grid.getDepth() + ")" : "hole " + (hole + 1);
+                        throw new IllegalStateException("Course preparation made no progress for 30 seconds while preparing " + step);
                     }
                     if (progress != null) progress.accept(index + hole, total + grid.getNumHoles());
                     if (index == total && hole == grid.getNumHoles()) {
@@ -224,6 +234,8 @@ public final class ObstacleGenerator {
                 feature(world, guard.x(), guard.z(), random, true);
         }
         for (var landmark : grid.woodlandLandmarks(hole)) WoodlandLandmarks.place(world, grid, landmark);
+        var gate = grid.mandatoryGate(hole);
+        if (gate != null) placeMandatoryMarkers(world, gate);
 
         String hint = grid.holeHint(hole);
         Material teeBorder = hint == null ? Material.STONE_BRICKS : switch (grid.terrain()) {
@@ -255,11 +267,41 @@ public final class ObstacleGenerator {
         validateLane(world, hole, grid.alternateLane(hole));
     }
 
+    private void placeMandatoryMarkers(World world, MandatoryGate gate) {
+        var center = gate.center();
+        for (int i = -gate.postOffset(); i <= gate.postOffset(); i++) {
+            int x = center.x() - gate.forwardZ() * i, z = center.z() + gate.forwardX() * i;
+            world.getBlockAt(x, gate.top(), z).setType(Material.YELLOW_STAINED_GLASS, false);
+            if (Math.abs(i) != gate.postOffset()) continue;
+            for (int y = grid.surfaceHeight(x, z) + 1; y < gate.top(); y++)
+                world.getBlockAt(x, y, z).setType(y == gate.top() - 1 ? Material.GOLD_BLOCK : Material.YELLOW_CONCRETE, false);
+        }
+        label(world, new Location(world, center.x() + .5, gate.top() + 1.6, center.z() + .5), "§6§lMANDATORY GATE");
+
+        var drop = gate.dropZone();
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+            int x = drop.x() + dx, z = drop.z() + dz;
+            int y = grid.surfaceHeight(x, z);
+            world.getBlockAt(x, y, z).setType(dx == 0 && dz == 0 ? Material.SEA_LANTERN : Material.CYAN_CONCRETE, false);
+            for (int dy = 1; dy <= 2; dy++) world.getBlockAt(x, y + dy, z).setType(Material.AIR, false);
+        }
+        BukkitCompatibility.spawn(gate.dropLie(world).add(0, 4, 0), TextDisplay.class, display -> {
+            display.setText("§b§l▼ DROP ZONE");
+            display.setBillboard(Display.Billboard.CENTER);
+            display.setBrightness(new Display.Brightness(15, 15));
+            display.setShadowed(true);
+            display.setViewRange(1.25f);
+        });
+    }
+
     private void placeTeeSign(World world, int hole, CourseGrid.GridPoint tee, CourseGrid.GridPoint pin, int ty, String hint) {
         var opening = grid.openingTarget(hole);
         var forward = new Vector(opening.x() - tee.x(), 0, opening.z() - tee.z()).normalize();
         long distance = Math.round(Math.hypot(pin.x() - tee.x(), pin.z() - tee.z()));
         String details = "§fPar " + grid.getHolePars().get(hole) + "  §7•  " + distance + " blocks";
+        var gate = grid.mandatoryGate(hole);
+        String rules = gate == null ? "" : "\n§6Through the gold gate\n§bMiss: +1 to aqua drop zone • "
+                + Math.round(Math.hypot(gate.dropZone().x() - tee.x(), gate.dropZone().z() - tee.z())) + " blocks ahead";
         if (hint == null) {
             var teeSign = new Location(world, tee.x() + .5, ty + 2.5, tee.z() + .5).subtract(forward.multiply(3.5));
             label(world, teeSign, "§2§l" + grid.holeName(hole) + " • " + (hole + 1) + "\n" + details);
@@ -276,7 +318,7 @@ public final class ObstacleGenerator {
                 default -> "§a";
             };
             display.setText("§6§lHOLE " + (hole + 1) + "  §r§f§l" + grid.holeName(hole) + "\n" + details
-                    + "\n" + tipColor + hint);
+                    + "\n" + tipColor + hint + rules);
             display.setLineWidth(230);
             display.setBillboard(Display.Billboard.VERTICAL);
             display.setBackgroundColor(switch (grid.terrain()) {

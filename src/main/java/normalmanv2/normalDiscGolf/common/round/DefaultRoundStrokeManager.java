@@ -8,6 +8,7 @@ import normalmanv2.normalDiscGolf.api.round.delegate.manager.DelegateRoundStroke
 import normalmanv2.normalDiscGolf.common.disc.DiscImpl;
 import normalmanv2.normalDiscGolf.common.mechanic.ThrowMechanicImpl;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
+import normalmanv2.normalDiscGolf.impl.disc.ThrowFeedback.Release;
 import normalmanv2.normalDiscGolf.impl.player.PlayerData;
 import normalmanv2.normalDiscGolf.impl.player.PlayerDataManager;
 import normalmanv2.normalDiscGolf.impl.player.PlayerSkills;
@@ -97,7 +98,8 @@ public class DefaultRoundStrokeManager implements DelegateRoundStrokeManager, Wi
             player.sendMessage(org.bukkit.ChatColor.RED + play.discRestriction(player.getUniqueId()));
             return false;
         }
-        if (!play.beginShot(player)) return false;
+        Release release = throwMechanic instanceof ThrowMechanicImpl mechanic ? mechanic.releaseQuality() : Release.UNRECORDED;
+        if (!play.beginShot(player, release)) return false;
         if (special != null && !arcade.spend(player.getUniqueId(), special)) {
             play.failedShot();
             return false;

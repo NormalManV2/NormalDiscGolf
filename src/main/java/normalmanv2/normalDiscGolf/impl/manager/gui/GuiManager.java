@@ -62,8 +62,11 @@ public class GuiManager {
     public void handleClose(InventoryCloseEvent event) {
         InventoryHandler handler = this.inventories.get(event.getInventory());
         if (handler == null) return;
-        handler.onClose(event);
-        this.unregisterInventory(event.getInventory());
+        try {
+            handler.onClose(event);
+        } finally {
+            this.unregisterInventory(event.getInventory());
+        }
     }
 
 

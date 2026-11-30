@@ -14,7 +14,7 @@ async function startMatch(players, party) {
     const [window] = await menu
     await until(() => window.slots[13]?.name === 'gold_ingot', 'Match Play in the picker')
     await clickModeJoin(first, 13)
-    await until(() => first.messages.includes('You joined a Match Play round.'), 'Match Play queue membership')
+    await until(() => first.messages.includes('You have been queued for Match Play.'), 'Match Play queue membership')
     await pause(3800)
     assert.equal(first.bot.game.gameMode, first.original.mode, 'a lone entry waits for an opponent')
     await command(second, 'queue match-play', /You have been queued for Match Play/)

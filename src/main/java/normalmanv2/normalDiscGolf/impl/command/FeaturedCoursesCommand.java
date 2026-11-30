@@ -23,6 +23,10 @@ final class FeaturedCoursesCommand {
             FeaturedCoursesMenu.open(player);
             return;
         }
+        if (args.length >= 2 && args[1].equalsIgnoreCase("challenge") && sender instanceof Player player) {
+            FeaturedChallengeCommand.execute(player, args, queueMessage);
+            return;
+        }
         if (args.length != 3) {
             usage(sender);
             return;

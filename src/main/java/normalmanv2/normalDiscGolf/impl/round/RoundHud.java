@@ -133,6 +133,7 @@ public final class RoundHud {
                     : id.equals(active) && play.usesOneDisc() && play.lockedDisc(id) == null
                         ? "§aYour turn • Choose your one disc in /ndg bag"
                     : drawn != null && !play.inFlight() ? "§d" + drawn.displayName() + " §7• §aRight-click to aim"
+                    : id.equals(active) && play.mandatoryPending(team) ? "§6Clear the gold gate §7• Right-click to aim"
                     : id.equals(active) ? "§aYour turn • Choose a disc and right-click • Swap hands to change technique"
                     : "§7Waiting for " + (thrower == null ? "next turn" : thrower.getName());
             player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR, new net.md_5.bungee.api.chat.TextComponent(hint));

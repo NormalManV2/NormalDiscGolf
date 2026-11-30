@@ -1,6 +1,7 @@
 package normalmanv2.normalDiscGolf.common.round;
 
 import normalmanv2.normalDiscGolf.impl.course.library.SavedCourse;
+import normalmanv2.normalDiscGolf.impl.course.library.CourseRecords;
 import normalmanv2.normalDiscGolf.api.round.GameRound;
 import normalmanv2.normalDiscGolf.api.round.lifecycle.RoundLifecycle;
 import normalmanv2.normalDiscGolf.api.round.lifecycle.RoundResult;
@@ -24,6 +25,7 @@ import normalmanv2.normalDiscGolf.impl.round.SingleThrowRound;
 import normalmanv2.normalDiscGolf.impl.round.RoundImpl;
 import normalmanv2.normalDiscGolf.impl.round.ArcadeRound;
 import normalmanv2.normalDiscGolf.impl.round.DailyRound;
+import normalmanv2.normalDiscGolf.impl.round.FeaturedChallengeRound;
 import normalmanv2.normalDiscGolf.impl.round.CompetitionRound;
 import normalmanv2.normalDiscGolf.impl.round.WeeklyTournamentRound;
 import normalmanv2.normalDiscGolf.impl.round.RoundFormat;
@@ -39,6 +41,7 @@ import org.jetbrains.annotations.NotNull;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -177,28 +180,25 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
         } else if (this.round instanceof WeeklyTournamentRound weekly) {
             sendRoundMessage(ChatColor.GOLD + "Weekly tournament is live. " + weekly.event().date() + " UTC.");
             sendRoundMessage(ChatColor.GRAY + "Everyone uses starter discs and the same skill bonuses. Hole out on every hole to place.");
+        } else if (this.round instanceof FeaturedChallengeRound featured) {
+            sendRoundMessage(ChatColor.GOLD + featured.definition().description());
+            sendRoundMessage(ChatColor.GRAY + "Starter discs, equal skills, and calm wind. Hole out on every hole to post a score.");
         } else if (this.round.getCourse() instanceof normalmanv2.normalDiscGolf.impl.course.CourseImpl course)
             sendRoundMessage(ChatColor.AQUA + course.generationInfo());
         if (round instanceof SetupTestRound)
             sendRoundMessage(ChatColor.AQUA + "Setup test round • One hole • Practice only");
-        if (this.round instanceof RoundImpl live && live.getCourse().isLibraryReplay()
+        var manager = NDGManager.getInstance();
+        if (this.round instanceof FeaturedChallengeRound featured) {
+            loadLayoutGhosts(featured, manager.getFeaturedChallenge().personalBests(), "Challenge", "/ndg featured challenge ghost");
+        } else if (this.round instanceof RoundImpl live && live.getCourse().isLibraryReplay()
                 && RoundFormat.of(live) == RoundFormat.FFA) {
-            var ghosts = live.play().enableGhosts("Course", "/ndg library ghost");
-            var records = NDGManager.getInstance().getCourseRecords();
-            var course = live.getCourse().libraryCourse();
-            try {
-                ghosts.loadBaselines(records.scores(course), entry -> records.ghost(course, entry));
-            } catch (IOException failure) {
-                plugin.getLogger().log(Level.WARNING, "Could not load saved-layout records", failure);
-            }
+            loadLayoutGhosts(live, manager.getCourseRecords(), "Course", "/ndg library ghost");
         }
         if (this.round instanceof RoundImpl liveRound && !(liveRound instanceof CompetitionRound) && liveRound.play().normalizesCareerSkills())
             sendRoundMessage(ChatColor.GRAY + "Career XP is active. Every player uses the same skill bonuses in this rated format.");
-        ((normalmanv2.normalDiscGolf.impl.round.RoundImpl)this.round).play().startHole();
-        for (Team team : this.round.getTeams()) for (UUID id : team.getTeamMembers()) {
-            Player player = Bukkit.getPlayer(id);
-            if (player != null) RoundPresentation.teleportToCurrentTee(this.plugin, player, this.round, true);
-        }
+        RoundImpl live = (RoundImpl) this.round;
+        live.play().startHole();
+        if (!RoundPresentation.placePlayersAtCurrentTee(this.plugin, live, true)) return RoundResult.INVALID;
         this.round.setGameTask(Bukkit.getScheduler().runTaskTimer(this.plugin,
                 () -> ((normalmanv2.normalDiscGolf.impl.round.RoundImpl)this.round).play().tick(), 20, 20));
         return RoundResult.SUCCESS;
@@ -215,9 +215,13 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
         try {
             this.applyRoundRewards();
             this.sendRoundResults();
-            this.sendRoundSummaries();
+            Map<UUID, RoundSummary.FeaturedResult> featuredResults =
+                    round instanceof FeaturedChallengeRound challenge && challenge.play().ghosts() != null
+                            ? publishCourseRecords(challenge) : Map.of();
+            this.sendRoundSummaries(featuredResults);
             if (round instanceof DailyRound daily) publishDailyResults(daily);
-            if (round instanceof RoundImpl live && live.getCourse().isLibraryReplay() && live.play().ghosts() != null)
+            if (round instanceof RoundImpl live && !(live instanceof FeaturedChallengeRound)
+                    && live.getCourse().isLibraryReplay() && live.play().ghosts() != null)
                 publishCourseRecords(live);
             if (round instanceof WeeklyTournamentRound weekly) NDGManager.getInstance().getWeeklyTournaments().finish(weekly);
         } finally {
@@ -342,9 +346,21 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
         }
     }
 
-    private void publishCourseRecords(RoundImpl live) {
+    private void loadLayoutGhosts(RoundImpl live, CourseRecords records, String label, String command) {
+        var ghosts = live.play().enableGhosts(label, command);
+        var course = live.getCourse().libraryCourse();
+        try {
+            ghosts.loadBaselines(records.scores(course), entry -> records.ghost(course, entry));
+        } catch (IOException failure) {
+            plugin.getLogger().log(Level.WARNING, "Could not load " + label + " records", failure);
+        }
+    }
+
+    private Map<UUID, RoundSummary.FeaturedResult> publishCourseRecords(RoundImpl live) {
         var course = live.getCourse().libraryCourse();
         var ghosts = live.play().ghosts();
+        var featured = live instanceof FeaturedChallengeRound challenge ? challenge.definition() : null;
+        String category = featured == null ? "course" : "challenge";
         var attempts = new ArrayList<StrokeStandings.Entry>();
         for (var team : live.getTeams()) {
             UUID id = team.getOwner();
@@ -354,38 +370,82 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
             if (card != null && card.completedBy(id, course.holes())) {
                 attempts.add(new StrokeStandings.Entry(id, formatPlayerName(id), card.getTotalStrokes(), card.getTotalScore()));
             } else if (player != null) {
-                player.sendMessage(ChatColor.YELLOW + "Hole out on every hole to post a course record.");
+                player.sendMessage(ChatColor.YELLOW + "Hole out on every hole to post a " + category + " record.");
             }
         }
-        if (attempts.isEmpty()) return;
+        if (attempts.isEmpty() && featured == null) return Map.of();
 
-        var records = NDGManager.getInstance().getCourseRecords();
+        var manager = NDGManager.getInstance();
+        var challenges = manager.getFeaturedChallenge();
+        CourseRecords.Update weekly = null;
+        if (featured != null && !attempts.isEmpty()) {
+            try {
+                weekly = challenges.leaderboard(featured).submit(course, attempts);
+            } catch (IOException failure) {
+                plugin.getLogger().log(Level.WARNING, "Could not save Featured Challenge leaderboard for " + featured.week(), failure);
+                sendRoundMessage(ChatColor.RED + "Your round finished. The weekly challenge leaderboard could not save the scores.");
+            }
+        }
+        var records = featured == null ? manager.getCourseRecords() : challenges.personalBests();
+        CourseRecords.Update personal = null;
         try {
-            var updated = records.submit(course, attempts);
+            personal = records.submit(course, attempts);
             for (var attempt : attempts) {
                 UUID id = attempt.player();
-                var best = updated.best().get(id);
+                var best = personal.best().get(id);
                 Player player = Bukkit.getPlayer(id);
                 if (player != null) {
-                    player.sendMessage(ChatColor.AQUA + (updated.improved().contains(id) ? "New course best: " : "Your course best: ")
-                            + best.score());
+                    player.sendMessage(ChatColor.AQUA + (personal.improved().contains(id) ? "New " : "Your ")
+                            + category + " best: " + best.score());
                 }
                 if (best.strokes() != attempt.strokes()) continue;
                 var ghost = ghosts.completed(id, live.getScoreCardById(id));
                 if (ghost == null) continue;
                 try {
-                    if (records.saveGhost(course, best, ghost) && player != null)
-                        player.sendMessage(ChatColor.AQUA + "Course ghost saved. Use /ndg library ghost play in your next round.");
+                    if (records.saveGhost(course, best, ghost) && player != null) {
+                        player.sendMessage(ChatColor.AQUA + (featured == null
+                                ? "Course ghost saved. Use /ndg library ghost play in your next round."
+                                : "Challenge ghost saved. Use /ndg featured challenge ghost play in your next attempt."));
+                    }
                 } catch (IOException failure) {
                     plugin.getLogger().log(Level.WARNING, "Could not save course ghost for " + id, failure);
                     if (player != null)
-                        player.sendMessage(ChatColor.YELLOW + "Your course best was saved. The ghost could not be saved.");
+                        player.sendMessage(ChatColor.YELLOW + "Your " + category + " best was saved. The ghost could not be saved.");
                 }
             }
         } catch (IOException failure) {
             plugin.getLogger().log(Level.WARNING, "Could not save layout records", failure);
             sendRoundMessage(ChatColor.RED + "Your round finished. The course records could not be saved.");
         }
+        return featured == null ? Map.of() : summarizeChallenge(live, featured.week(), attempts, weekly, personal);
+    }
+
+    private Map<UUID, RoundSummary.FeaturedResult> summarizeChallenge(RoundImpl live, LocalDate week,
+            List<StrokeStandings.Entry> attempts, CourseRecords.Update weekly, CourseRecords.Update personal) {
+        var standings = weekly == null ? List.<StrokeStandings.Standing>of() : StrokeStandings.rank(weekly.best().values());
+        var results = new HashMap<UUID, RoundSummary.FeaturedResult>();
+        for (var team : live.getTeams()) {
+            UUID id = team.getOwner();
+            var attempt = attempts.stream().filter(entry -> entry.player().equals(id)).findFirst().orElse(null);
+            var standing = standings.stream().filter(row -> row.entry().player().equals(id)).findFirst().orElse(null);
+            String weeklyResult;
+            if (attempt == null) weeklyResult = "Card not posted. Hole out on every hole.";
+            else if (standing == null) weeklyResult = "Weekly standings unavailable.";
+            else weeklyResult = "Weekly place " + standing.place() + " of " + standings.size() + " • " + standing.entry().score()
+                    + (weekly.improved().contains(id) ? " • New weekly best" : " • Previous weekly best kept");
+
+            String personalResult;
+            var best = personal == null ? null : personal.best().get(id);
+            if (personal == null) personalResult = "Personal best unavailable.";
+            else if (best == null) personalResult = "No personal best yet.";
+            else if (personal.improved().contains(id)) personalResult = "New personal best • " + best.score();
+            else if (attempt != null && attempt.strokes() == best.strokes())
+                personalResult = "Matched your personal best • " + best.score();
+            else personalResult = "Personal best • " + best.score();
+
+            results.put(id, new RoundSummary.FeaturedResult(week, weeklyResult, personalResult));
+        }
+        return results;
     }
 
     private PDGARating.Change applyCareerRating(Player player, PDGARating rating, UUID id, ScoreCard card, int holes) {
@@ -529,19 +589,21 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
         }
     }
 
-    private void sendRoundSummaries() {
+    private void sendRoundSummaries(Map<UUID, RoundSummary.FeaturedResult> featuredResults) {
         if (!(round instanceof RoundImpl active)) return;
         RoundFormat format = RoundFormat.of(active);
         var course = active.getCourse();
         var savedCourse = round instanceof SetupTestRound ? null : SavedCourse.capture(course, format);
+        String courseName = round instanceof FeaturedChallengeRound challenge ? challenge.definition().entry().displayName()
+                : course.isCustom() ? course.name() : course.grid().terrain().label();
         String label = (round instanceof SetupTestRound ? "Setup Test" : format == null ? "Disc Golf" : format.label()) + " | "
-                + (course.isCustom() ? course.name() : course.grid().terrain().label());
+                + courseName;
         Set<UUID> recipients = new HashSet<>();
         if (round instanceof EliminationRound elimination) recipients.addAll(elimination.entrants());
         else for (Team team : round.getTeams()) recipients.addAll(team.getTeamMembers());
         for (UUID id : recipients) {
             var summary = new RoundSummary(label, summaryScore(active, id), active.play().analytics(id),
-                    !course.isCustom(), savedCourse);
+                    !course.isCustom(), savedCourse, featuredResults.get(id));
             active.getPlayerDataManager().getOrCreatePlayerData(id).setLatestRoundSummary(summary);
             Player player = Bukkit.getPlayer(id);
             if (player != null) {

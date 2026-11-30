@@ -10,6 +10,7 @@ const expectLocalPack = process.argv.includes('--expect-local-pack')
 const configuredPackUrl = process.env.NDG_TEST_PACK_URL
 const expectPack = expectLocalPack || Boolean(configuredPackUrl)
 const expectSkillXp = process.argv.includes('--expect-skill-xp')
+const expectPreparationFailure = process.argv.includes('--expect-preparation-failure')
 const expectTrickShots = process.argv.includes('--expect-trick-shots')
 const expectShotControls = process.argv.includes('--expect-shot-controls') || expectTrickShots
 const expectRoller = process.argv.includes('--expect-roller')
@@ -125,7 +126,7 @@ function connect(name) {
   bot.once('spawn',()=>{state.ready=true})
   bot.on('messagestr',(message,position)=>{
     if(position==='game_info') {
-      state.active=message.startsWith('Your turn')
+      state.active=message.startsWith('Your turn') || message.startsWith('Clear the gold gate')
       if (flyoverHazard && bot.game.gameMode==='spectator' && message.includes(flyoverHazard)) state.hazardHint = message
       return
     }
@@ -339,6 +340,44 @@ function assertPreviewMatchesFlight(capture,trick) {
   assert.ok(matched.length>=3,trick+' preview follows the actual disc path')
   return matched.length
 }
+async function queueRound() {
+  const state = states.get(bots[0])
+  const start = state.messages.length
+  command(bots[0],'queue '+format+(queueTerrain ? ' new '+queueTerrain : ''))
+  await until(()=> {
+    if (state.error) throw Error(state.error)
+    const messages = state.messages.slice(start)
+    const rejected = messages.find(m=>m.includes('must finish loading the server resource pack'))
+    if (rejected) throw Error(rejected)
+    return messages.some(m=>m.startsWith('Your party has been queued') || m.startsWith('You have been queued'))
+  }, 'queue confirmation',10000)
+}
+
+function assertRestored(bot, original) {
+  assert.equal(bot.game.gameMode,original.mode,'game mode restored')
+  assert.equal(bot.game.dimension,original.dimension,'lobby dimension restored')
+  assert.ok(bot.entity.position.distanceTo(original.position)<2,
+    bot.username+' returned to '+bot.entity.position+' from original '+original.position)
+  assert.deepEqual(bot.inventory.items().map(i=>[i.name,i.count]).sort(),original.items,'inventory restored')
+}
+
+// Run with an injected chunk failure on the first queue only.
+async function verifyPreparationFailure() {
+  await until(()=>bots.every(bot=>states.get(bot).messages.includes(
+    'Course preparation failed. The round was canceled. You can queue again.')), 'preparation failure reaches both players', 50000)
+  for (const bot of bots) {
+    const state = states.get(bot)
+    const start = state.messages.length
+    command(bot,'status')
+    await until(()=>state.messages.slice(start).includes('You are not in a round or queue.'), bot.username+' leaves the failed queue',10000)
+    await until(()=>!Object.values(bot.bossBars).some(bar=>/^Prepar|^Course preparation failed/.test(String(bar.title))),
+      bot.username+' has no preparation bar',10000)
+    assertRestored(bot,state.original)
+    assert.equal(state.previewFrames,0,'the canceled round never teleports the player into a flyover')
+  }
+  console.log('PASS: both players returned to the lobby and left the failed queue')
+}
+
 async function main() {
   assert.ok(!(expectRoller && expectTrickShots),'run roller and trick checks separately')
   assert.ok(!expectTrickShots || names.length*expectedHoles>=tricks.length,'use four players or at least two holes to cover all tricks')
@@ -366,17 +405,15 @@ async function main() {
     states.get(bot).original = {
       position:bot.entity.position.clone(),
       mode:bot.game.gameMode,
+      dimension:bot.game.dimension,
       items:bot.inventory.items().map(i=>[i.name,i.count]).sort()
     }
   }
-  command(bots[0],'queue '+format+(queueTerrain ? ' new '+queueTerrain : ''))
-  await until(()=> {
-    const state = states.get(bots[0])
-    if (state.error) throw Error(state.error)
-    const rejected = state.messages.find(m=>m.includes('must finish loading the server resource pack'))
-    if (rejected) throw Error(rejected)
-    return state.messages.some(m=>m.startsWith('Your party has been queued') || m.startsWith('You have been queued'))
-  }, 'queue confirmation',10000)
+  await queueRound()
+  if (expectPreparationFailure) {
+    await verifyPreparationFailure()
+    await queueRound()
+  }
   const deadline=Date.now()+Math.max(240000,expectedHoles*(teamFormat?60000:35000))
   while(!bots.every(b=>states.get(b).completed)) {
     if(Date.now()>deadline) throw Error('Round did not complete')
@@ -394,10 +431,7 @@ async function main() {
   await pause(1500)
   for(const b of bots) {
     const state=states.get(b)
-    assert.equal(b.game.gameMode,state.original.mode,'game mode restored')
-    assert.ok(b.entity.position.distanceTo(state.original.position)<2,
-      b.username+' returned to '+b.entity.position+' from original '+state.original.position)
-    assert.deepEqual(b.inventory.items().map(i=>[i.name,i.count]).sort(),state.original.items,'inventory restored')
+    assertRestored(b,state.original)
     assert.ok(state.messages.some(m=>m==='Final standings:'),'final standings announced')
     assert.ok(state.previewFrames>0 && state.maxPreviewPitch<=35.01,'preview pitch stays bounded on the client')
     if (showcase) checkShowcasePreviews(state, showcaseHints[showcase])

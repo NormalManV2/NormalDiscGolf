@@ -34,6 +34,10 @@ tasks {
         inputs.properties(props)
         filteringCharset = "UTF-8"
         duplicatesStrategy = DuplicatesStrategy.INCLUDE
+        exclude("obstacles/*.schem")
+        from("LICENSE") {
+            into("META-INF")
+        }
         filesMatching("plugin.yml") {
             expand(props)
         }

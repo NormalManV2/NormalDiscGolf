@@ -36,7 +36,7 @@ public final class PlayGuide extends InventoryGUI {
                 "/ndg score shows your card during a round.",
                 "/ndg summary shows your most recent completed round.",
                 "Click to see your current scorecard.");
-        info(20, Material.TARGET, "Putting Green", "Try any shop disc, even while queued.");
+        info(20, Material.TARGET, "Practice Lanes", "Try any shop disc, even while queued.");
         info(22, Material.BUNDLE, "Your Bag", "Choose which owned discs you bring into a round.");
         info(24, Material.CLOCK, "Daily Course", "See today's course, standings, and personal best.");
         info(27, Material.ARROW, "Round Picker", "Browse multiplayer modes and open lobbies.");

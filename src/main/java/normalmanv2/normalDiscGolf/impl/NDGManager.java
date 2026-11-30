@@ -10,6 +10,7 @@ import normalmanv2.normalDiscGolf.impl.competition.WeeklyTournaments;
 import normalmanv2.normalDiscGolf.impl.course.custom.CustomCourseStore;
 import normalmanv2.normalDiscGolf.impl.course.library.CourseLibraryStore;
 import normalmanv2.normalDiscGolf.impl.course.library.CourseRecords;
+import normalmanv2.normalDiscGolf.impl.course.library.FeaturedChallenge;
 import normalmanv2.normalDiscGolf.impl.course.library.FileCourseLibraryStore;
 import normalmanv2.normalDiscGolf.impl.course.difficulty.CourseDifficulty;
 import normalmanv2.normalDiscGolf.impl.course.obstacle.ObstacleImpl;
@@ -49,6 +50,7 @@ public class NDGManager {
     private final CustomCourseStore customCourses;
     private final CourseLibraryStore courseLibrary;
     private final CourseRecords courseRecords;
+    private final FeaturedChallenge featuredChallenge;
     private final DailyCompetition dailyCompetition;
     private final Clubhouse clubhouse;
     private final RankedSeasons rankedSeasons;
@@ -74,6 +76,8 @@ public class NDGManager {
         this.customCourses = new CustomCourseStore(plugin.getDataFolder().toPath().resolve("custom-courses"), plugin.getLogger());
         this.courseLibrary = new FileCourseLibraryStore(plugin.getDataFolder().toPath().resolve("course-library"), plugin.getLogger());
         this.courseRecords = new CourseRecords(plugin.getDataFolder().toPath().resolve("course-library").resolve("records"));
+        this.featuredChallenge = new FeaturedChallenge(plugin.getDataFolder().toPath().resolve("course-library/challenges"),
+                courseLibrary, java.time.Clock.systemUTC());
         this.dailyCompetition = new DailyCompetition(plugin.getDataFolder().toPath().resolve("daily-courses"),
                 plugin::getConfig, java.time.Clock.systemUTC());
         this.clubhouse = new Clubhouse(plugin);
@@ -150,6 +154,7 @@ public class NDGManager {
     public CustomCourseStore getCustomCourses() { return customCourses; }
     public CourseLibraryStore getCourseLibrary() { return courseLibrary; }
     public CourseRecords getCourseRecords() { return courseRecords; }
+    public FeaturedChallenge getFeaturedChallenge() { return featuredChallenge; }
     public DailyCompetition getDailyCompetition() { return dailyCompetition; }
     public Clubhouse getClubhouse() { return clubhouse; }
     public RankedSeasons getRankedSeasons() { return rankedSeasons; }

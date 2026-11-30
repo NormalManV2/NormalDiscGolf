@@ -13,7 +13,13 @@ import java.util.UUID;
 
 public record SavedCourse(long seed, int holes, int width, int depth, List<TileTypes> tileTypes,
                           CourseGrid.Layout layout, CourseGenerationSettings settings,
-                          RoundFormat replayFormat, String preset, int par, int difficulty) {
+                          RoundFormat replayFormat, String preset, int par, int difficulty, boolean mandatoryRoutes) {
+    public SavedCourse(long seed, int holes, int width, int depth, List<TileTypes> tileTypes,
+                       CourseGrid.Layout layout, CourseGenerationSettings settings,
+                       RoundFormat replayFormat, String preset, int par, int difficulty) {
+        this(seed, holes, width, depth, tileTypes, layout, settings, replayFormat, preset, par, difficulty, false);
+    }
+
     public SavedCourse {
         tileTypes = List.copyOf(tileTypes);
         if (!supportsDimensions(holes, width, depth) || tileTypes.isEmpty() || par < holes || difficulty < 0 || difficulty > 100)
@@ -31,7 +37,7 @@ public record SavedCourse(long seed, int holes, int width, int depth, List<TileT
         RoundFormat replay = format == RoundFormat.ACE_RACE || format == RoundFormat.CLOSEST_TO_PIN ? format : RoundFormat.FFA;
         int par = course.holePars().values().stream().mapToInt(Integer::intValue).sum();
         return new SavedCourse(grid.seed(), course.holes(), grid.getWidth(), grid.getDepth(), grid.tileTypes(),
-                grid.layout(), grid.terrainSettings(), replay, course.generationPreset(), par, grid.difficultyRating());
+                grid.layout(), grid.terrainSettings(), replay, course.generationPreset(), par, grid.difficultyRating(), grid.hasMandatoryRoutes());
     }
 
     private static boolean supportsDimensions(int holes, int width, int depth) {
@@ -46,7 +52,8 @@ public record SavedCourse(long seed, int holes, int width, int depth, List<TileT
         var recipe = List.of(CourseGrid.GENERATOR_VERSION, seed, holes, width, depth, tileTypes, layout,
                 settings.terrain(), settings.elevation(), settings.fairwayWidth(), settings.obstacleDensity(),
                 settings.hazardDensity(), settings.archetypes(), format);
-        return UUID.nameUUIDFromBytes(recipe.toString().getBytes(StandardCharsets.UTF_8));
+        String key = recipe.toString() + (mandatoryRoutes ? "|mandatory-routes" : "");
+        return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
     }
 
     public String label() {
@@ -54,7 +61,7 @@ public record SavedCourse(long seed, int holes, int width, int depth, List<TileT
     }
 
     public CourseImpl instantiate(Division division, String worldName) {
-        var grid = new CourseGrid(width, depth, tileTypes, holes, seed, layout, settings);
+        var grid = new CourseGrid(width, depth, tileTypes, holes, seed, layout, settings, mandatoryRoutes);
         return new CourseImpl(division, grid, worldName, preset, this);
     }
 }

@@ -148,7 +148,7 @@ public final class DiscShop extends InventoryGUI {
         menu.setItem(22, ShopItems.disc(player, selected,
                 bag.owns(selected) ? ChatColor.GREEN + "In your collection" : ChatColor.GOLD + "Price: " + selected.price() + " credits"));
         if (NDGManager.getInstance().getClubhouse().available())
-            menu.setItem(33, ShopItems.icon(Material.TARGET, ChatColor.GREEN + "Try on the Putting Green",
+            menu.setItem(33, ShopItems.icon(Material.TARGET, ChatColor.GREEN + "Try in Practice",
                     ChatColor.GRAY + "Free practice with this disc"));
         if (bag.packed().contains(selected)) {
             menu.setItem(31, ShopItems.icon(Material.LIME_DYE, ChatColor.GREEN + "Already packed"));

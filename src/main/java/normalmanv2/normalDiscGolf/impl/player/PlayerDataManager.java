@@ -42,6 +42,8 @@ public class PlayerDataManager {
         return this.playerData.containsKey(uuid);
     }
 
+    public boolean isProfileReadOnly(UUID playerId) { return profileStore.isReadOnly(playerId); }
+
     public PlayerData getDataByPlayer(UUID playerId) {
         return this.playerData.get(playerId);
     }
@@ -56,10 +58,11 @@ public class PlayerDataManager {
     }
 
     public PrizeResult creditCompetitionPrize(UUID id, String competitionId, int credits) {
+        if (isProfileReadOnly(id)) return PrizeResult.SAVE_FAILED;
         PlayerData data = getDataByPlayer(id);
         if (data == null) {
             try {
-                data = profileStore.loadForCompetitionPrize(id);
+                data = profileStore.loadOrNew(id);
             } catch (IOException | InvalidConfigurationException failure) {
                 return PrizeResult.SAVE_FAILED;
             }
@@ -105,7 +108,8 @@ public class PlayerDataManager {
     public boolean saveAll() {
         boolean saved = true;
         for (UUID playerId : this.playerData.keySet()) {
-            saved &= this.savePlayerData(playerId);
+            // Backups should include the protected disk copy, never the temporary defaults.
+            if (!isProfileReadOnly(playerId)) saved &= this.savePlayerData(playerId);
         }
         return saved;
     }
