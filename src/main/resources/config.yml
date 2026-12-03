@@ -1,11 +1,17 @@
 # Recreational rounds accept players from every rating division.
 queue-countdown-seconds: 15
+# Private lobbies start sooner once the course is ready.
+private-queue-countdown-seconds: 3
 turn-timeout-seconds: 90
+# Set to 0 to forfeit immediately when a player disconnects.
+reconnect-grace-seconds: 60
 # Best Shot uses the closer legal lie if neither teammate chooses in time.
 best-shot-choice-seconds: 20
 flight:
   # Wind is shared by all players on a hole and reproduced by its course seed.
   wind: true
+  # Options are disc-color, classic, and off. Trails use vanilla particles.
+  trail: disc-color
 course-events:
   enabled: true
   # FFA and Doubles count toward career ratings.
@@ -43,6 +49,8 @@ course:
   # Random draws a fresh seed per course. Fixed uses the seed below.
   seed-mode: random
   seed: 2026
+  # Tee-to-basket distance multiplier. 0.65–1.35, with 1.0 keeping normal distances.
+  distance-scale: 1.0
   archetypes: [tunnel, dogleg, island-green, gap-shot, double-fairway, cliffside, guardian-green, air-shot, risk-reward, elevated-basket]
   # Elevation 0–32, fairway width 8–28 blocks, both densities 0–1.
   terrains:
@@ -54,17 +62,34 @@ course:
     sky: { elevation: 11, fairway-width: 16, obstacle-density: 0.32, hazard-density: 0.38 }
   # Configured presets appear under compatible terrains in the lobby picker.
   # Set lobby-selectable: false in a preset to reserve it for the server default.
+  # Set a terrain control here once, or override it for one terrain under terrains.
   profiles:
     desert-canyon:
       terrain: desert
       seed-mode: random
-      terrains:
-        desert: { elevation: 16, fairway-width: 17, obstacle-density: 0.42, hazard-density: 0.25 }
+      description: "Terraced canyons and sandstone gates."
+      elevation: 16
+      fairway-width: 17
+      obstacle-density: 0.42
+      hazard-density: 0.25
     sky-islands:
       terrain: sky
       seed-mode: random
-      terrains:
-        sky: { elevation: 12, fairway-width: 16, obstacle-density: 0.40, hazard-density: 0.45 }
+      description: "Floating greens with open carries."
+      elevation: 12
+      fairway-width: 16
+      obstacle-density: 0.40
+      hazard-density: 0.45
+    woodland-short:
+      label: "Woodland Short Tees"
+      description: "Shorter walks, open lines, and fewer obstacles."
+      terrain: woodland
+      holes: 6
+      distance-scale: 0.75
+      fairway-width: 21
+      obstacle-density: 0.25
+      hazard-density: 0.10
+      mandatory-routes: false
 ace-race:
   holes: 6
 closest-to-pin:

@@ -7,6 +7,7 @@ import normalmanv2.normalDiscGolf.impl.disc.DiscFlightResolver;
 import normalmanv2.normalDiscGolf.impl.player.score.ScoreCard;
 import normalmanv2.normalDiscGolf.impl.resourcepack.MenuSkin;
 import normalmanv2.normalDiscGolf.impl.round.*;
+import normalmanv2.normalDiscGolf.impl.round.RoundGhosts;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;

@@ -28,6 +28,10 @@ public final class DecalShop extends InventoryGUI {
         var oldLocker = data.getDecalLocker();
         var oldBag = data.getDiscBag();
         if (purchase) {
+            if (decal.tourReward()) {
+                player.sendMessage(ChatColor.YELLOW + "Finish all three legs of a Clubhouse Tour to earn Tour Laurel.");
+                return;
+            }
             if (oldLocker.owns(decal)) {
                 player.sendMessage(ChatColor.YELLOW + "You already own " + decal.displayName() + ".");
                 return;
@@ -103,8 +107,9 @@ public final class DecalShop extends InventoryGUI {
             ShopItems.navigate(player, getInventory(), () -> BagMenu.open(player));
             return;
         }
-        if (slot < 10 || slot > 16 || slot % 2 != 0) return;
-        ScoreDecal decal = ScoreDecal.values()[(slot - 10) / 2];
+        int index = slot == 13 ? ScoreDecal.TOUR_LAUREL.ordinal() : (slot - 10) / 2;
+        if (slot != 13 && (slot < 10 || slot > 16 || slot % 2 != 0)) return;
+        ScoreDecal decal = ScoreDecal.values()[index];
         if (event.getClick() == ClickType.RIGHT) {
             ShopItems.navigate(player, getInventory(), () -> preview(player, decal));
         } else if (event.getClick() == ClickType.LEFT) {
@@ -123,9 +128,10 @@ public final class DecalShop extends InventoryGUI {
             lore.add(ChatColor.GRAY + decal.description());
             if (locker.equipped() == decal) lore.add(ChatColor.AQUA + "Selected");
             else if (locker.owns(decal)) lore.add(ChatColor.GREEN + "Left-click to select");
+            else if (decal.tourReward()) lore.add(ChatColor.GOLD + "Finish a Clubhouse Tour to unlock");
             else lore.add(ChatColor.GOLD + "Left-click to unlock for " + decal.price() + " credits");
             if (decal != ScoreDecal.NONE) lore.add(ChatColor.AQUA + "Right-click to preview");
-            getInventory().setItem(10 + 2 * i, icon(decal.icon(), ChatColor.GREEN + decal.displayName(), lore));
+            getInventory().setItem(decal.tourReward() ? 13 : 10 + 2 * i, icon(decal.icon(), ChatColor.GREEN + decal.displayName(), lore));
         }
         getInventory().setItem(18, icon(Material.ARROW, ChatColor.YELLOW + "Back to Disc Shop", List.of()));
         getInventory().setItem(22, icon(Material.GOLD_NUGGET,

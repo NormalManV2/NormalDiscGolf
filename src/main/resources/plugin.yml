@@ -6,6 +6,15 @@ prefix: NormalDiscGolf
 softdepend: [WorldEdit]
 authors: [NormalMan_V2]
 description: Disc golf in Minecraft
+commands:
+  ndg:
+    aliases: [discgolf, normaldiscgolf, dg]
+    description: Open NormalDiscGolf command help.
+    usage: /ndg help [topic]
+  throwdisc:
+    aliases: [tdisc]
+    description: Aim a disc during a round or at a practice tee.
+    usage: /throwdisc [disc] [backhand|forehand]
 permissions:
   ndg.admin.config:
     description: Inspect, edit, and apply NormalDiscGolf server settings.

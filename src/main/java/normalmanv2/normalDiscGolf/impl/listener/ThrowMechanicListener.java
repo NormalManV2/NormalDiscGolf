@@ -30,6 +30,11 @@ public class ThrowMechanicListener implements Listener {
     private final Set<PlayerInteractEvent> releases = Collections.newSetFromMap(new WeakHashMap<>());
     public boolean released(PlayerInteractEvent event) { return releases.contains(event); }
 
+    public ThrowMechanicImpl activeMeter(UUID playerId) {
+        var mechanic = activeMechanics.get(playerId);
+        return mechanic == null || mechanic.isDisposed() ? null : mechanic;
+    }
+
     @EventHandler
     public void onThrowMechanic(ThrowMechanicEvent event) {
         track((ThrowMechanicImpl) event.getMechanic());
@@ -87,7 +92,7 @@ public class ThrowMechanicListener implements Listener {
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         this.cancelMechanic(event.getPlayer().getUniqueId());
-        DiscFlightManager.cleanupPlayer(event.getPlayer().getUniqueId());
+        DiscFlightManager.cleanupPracticeFlight(event.getPlayer().getUniqueId());
     }
 
     @EventHandler

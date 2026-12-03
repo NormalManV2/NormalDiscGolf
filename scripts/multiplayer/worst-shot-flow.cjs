@@ -9,6 +9,7 @@ const observer = players[0]
 const active = () => players.find(state=>state.name===observer.turns.at(-1))
 const activeTeam = () => teams.find(team=>team.includes(active()))
 const close = (a,b) => a.distanceTo(b)<.08
+const correctModes = () => players.every(state => state.bot.game.gameMode === (state === active() ? 'adventure' : 'spectator'))
 
 for (const state of players) {
   state.bot._client.on('world_particles', packet => {
@@ -33,6 +34,7 @@ async function throwAndWait(state,shot,isNext) {
   state.landing = null
   await release(state,shot)
   await until(()=>observer.turns.length>turn || observer.messages.includes('Round complete!'),'turn or round completion')
+  if (!observer.messages.includes('Round complete!')) await until(correctModes, 'only the current Worst Shot thrower can play')
   if (isNext) assert.ok(isNext(active()),'the correct player throws next')
 }
 
@@ -96,8 +98,8 @@ async function main() {
   await pause(3500)
   assert.equal(observer.bot.game.gameMode,observer.original.mode,'one pair waits for an opponent')
   await command(teams[1][0],'queue worst-shot',/Your party has been queued for Worst Shot Doubles/)
-  await until(()=>players.every(state=>state.messages.some(line=>line.startsWith('Worst Shot Doubles.'))
-    && state.bot.game.gameMode==='adventure') && active(),'round starts with four players',120000)
+  await until(()=>players.every(state=>state.messages.some(line=>line.startsWith('Worst Shot Doubles.')))
+    && active() && correctModes(),'round starts with one thrower and three spectators',120000)
   await pause(500)
   assert.ok(active().bot.entity.position.distanceTo(tee)<2,'seed 41 fixture')
   for (const state of players) await command(state,'shot timing on',/timing on/)

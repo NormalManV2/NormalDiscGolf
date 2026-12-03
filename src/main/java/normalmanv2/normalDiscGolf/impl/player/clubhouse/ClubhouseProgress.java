@@ -37,8 +37,21 @@ public record ClubhouseProgress(long baskets, long underPar, long aces, double l
     }
 
     public Result recordRound(ScoreCard card, UUID player, String format, int holes, LocalDate day) {
+        return recordRound(card, player, format, holes, day, true);
+    }
+
+    public Result recordRound(ScoreCard card, UUID player, String format, int holes, LocalDate day, boolean trackRecords) {
         if (card.getHoleScores().size() != holes || card.getHoledOutCount() == 0 || !card.participated(player))
             return new Result(this, 0, 0, List.of(), false);
+        DailyChallenge challenge = DailyChallenge.forDay(day);
+        int oldDaily = dailyProgress(day);
+        int newDaily = Math.min(challenge.target(), oldDaily + challenge.contribution(card));
+        int dailyCredits = oldDaily < challenge.target() && newDaily == challenge.target() ? challenge.credits() : 0;
+        if (!trackRecords) {
+            var next = new ClubhouseProgress(baskets, underPar, aces, longestBasket, bestStreak, qualifyingRounds,
+                    bestCards, medals, day, newDaily);
+            return new Result(next, 0, dailyCredits, List.of(), false);
+        }
 
         long totalBaskets = baskets;
         long totalUnderPar = underPar;
@@ -71,10 +84,6 @@ public record ClubhouseProgress(long baskets, long underPar, long aces, double l
         for (ClubhouseMedal medal : earned) if (!medals.contains(medal)) fresh.add(medal);
         earned.addAll(medals);
 
-        DailyChallenge challenge = DailyChallenge.forDay(day);
-        int oldDaily = dailyProgress(day);
-        int newDaily = Math.min(challenge.target(), oldDaily + challenge.contribution(card));
-        int dailyCredits = oldDaily < challenge.target() && newDaily == challenge.target() ? challenge.credits() : 0;
         var next = new ClubhouseProgress(totalBaskets, totalUnderPar, totalAces, longest, Math.max(bestStreak, streak),
                 qualifyingRounds + 1, cards, earned, day, newDaily);
         return new Result(next, streakBonus(streak), dailyCredits, List.copyOf(fresh), personalBest);

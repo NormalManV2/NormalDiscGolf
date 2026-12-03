@@ -16,7 +16,17 @@ import java.util.function.BiFunction;
 
 public final class DiscTrajectory {
     public record Step(Location location, boolean finished, boolean goal, boolean hazard,
-                       Motion motion, Impact impact, boolean expiredInAir) {
+                       Motion motion, Impact impact, boolean expiredInAir, boolean reachedLimit, FlightHit solidContact) {
+        public Step(Location location, boolean finished, boolean goal, boolean hazard,
+                    Motion motion, Impact impact, boolean expiredInAir, boolean reachedLimit) {
+            this(location, finished, goal, hazard, motion, impact, expiredInAir, reachedLimit, null);
+        }
+
+        public Step(Location location, boolean finished, boolean goal, boolean hazard,
+                    Motion motion, Impact impact, boolean expiredInAir) {
+            this(location, finished, goal, hazard, motion, impact, expiredInAir, false);
+        }
+
         public Step(Location location, boolean finished, boolean goal, boolean hazard, Motion motion, Impact impact) {
             this(location, finished, goal, hazard, motion, impact, false);
         }
@@ -83,7 +93,8 @@ public final class DiscTrajectory {
     private Step step(boolean done, FlightHit hit, Impact impact) {
         finished = done;
         return new Step(location(), finished, hit != null && hit.goal(),
-                hit != null && hit.hazard(), ground.motion(), impact, done && hit == null && ground.motion() == Motion.AIR);
+                hit != null && hit.hazard(), ground.motion(), impact, done && hit == null && ground.motion() == Motion.AIR,
+                hit != null && hit.type() == HitType.LIMIT, hit != null && hit.type() == HitType.BLOCK ? hit : null);
     }
 
     static int maxTicks(DiscType type, boolean putting) {

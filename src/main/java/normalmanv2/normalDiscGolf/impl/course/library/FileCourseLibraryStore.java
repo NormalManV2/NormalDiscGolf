@@ -169,6 +169,8 @@ public final class FileCourseLibraryStore implements CourseLibraryStore {
         yaml.set("fairway-width", course.settings().fairwayWidth());
         yaml.set("obstacle-density", course.settings().obstacleDensity());
         yaml.set("hazard-density", course.settings().hazardDensity());
+        if (course.settings().distanceScale() != CourseGenerationSettings.DEFAULT_DISTANCE_SCALE)
+            yaml.set("distance-scale", course.settings().distanceScale());
         yaml.set("archetypes", course.settings().archetypes().stream().map(Enum::name).toList());
         yaml.set("replay-format", course.replayFormat().name());
         yaml.set("preset", course.preset());
@@ -206,7 +208,8 @@ public final class FileCourseLibraryStore implements CourseLibraryStore {
             var settings = new CourseGenerationSettings(CourseTerrain.valueOf(yaml.getString("terrain", "")),
                     yaml.getInt("elevation", -1), yaml.getInt("fairway-width", -1),
                     yaml.getDouble("obstacle-density", Double.NaN), yaml.getDouble("hazard-density", Double.NaN),
-                    yaml.getStringList("archetypes").stream().map(HoleArchetype::valueOf).toList());
+                    yaml.getStringList("archetypes").stream().map(HoleArchetype::valueOf).toList(),
+                    yaml.getDouble("distance-scale", CourseGenerationSettings.DEFAULT_DISTANCE_SCALE));
             var course = new SavedCourse(yaml.getLong("seed"), yaml.getInt("holes"), yaml.getInt("grid-width"),
                     yaml.getInt("grid-depth"), yaml.getStringList("tile-types").stream().map(TileTypes::valueOf).toList(),
                     CourseGrid.Layout.valueOf(yaml.getString("layout", "")), settings,

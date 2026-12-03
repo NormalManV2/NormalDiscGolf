@@ -43,7 +43,7 @@ async function report(action) {
     assert.ok(!contents.includes(privateText), 'report omits ' + privateText)
   }
   const data = JSON.parse(contents)
-  assert.equal(data.reportVersion, 1)
+  assert.equal(data.reportVersion, 2)
   assert.match(data.pluginVersion, /\d/)
   assert.match(data.serverVersion, /1\.21\.8/)
   assert.equal(data.courseDefaults.fixedSeed, seed)

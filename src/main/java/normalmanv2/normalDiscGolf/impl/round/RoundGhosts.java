@@ -40,7 +40,7 @@ public final class RoundGhosts {
     private static final int DOTS_PER_UPDATE = 64;
     private static final int VIEW_RANGE_SQUARED = 32 * 32;
 
-    private record Baseline(int strokes, FlightGhost ghost) {}
+    private record Baseline(int strokes, int firstHole, FlightGhost ghost) {}
 
     private final RoundImpl round;
     private final String label;
@@ -50,7 +50,7 @@ public final class RoundGhosts {
     private final Set<UUID> visible = new HashSet<>();
     private final Map<UUID, BukkitTask> playing = new HashMap<>();
 
-    RoundGhosts(RoundImpl round, String label, String command) {
+    public RoundGhosts(RoundImpl round, String label, String command) {
         this.round = round;
         this.label = label;
         this.command = command;
@@ -68,18 +68,19 @@ public final class RoundGhosts {
                 NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class).getLogger()
                         .log(Level.WARNING, "Could not read " + label + " ghost for " + id, failure);
             }
-            setBaseline(id, score.strokes(), ghost);
+            setBaseline(id, score.strokes(), 0, ghost, false);
         }
     }
 
-    private void setBaseline(UUID id, int strokes, FlightGhost ghost) {
-        baselines.put(id, new Baseline(strokes, ghost));
+    public void setBaseline(UUID id, int strokes, int firstHole, FlightGhost ghost, boolean showPaths) {
+        baselines.put(id, new Baseline(strokes, firstHole, ghost));
+        if (showPaths && ghost != null) visible.add(id);
         Player player = Bukkit.getPlayer(id);
         if (player != null && ghost != null)
             player.sendMessage(ChatColor.AQUA + "Your " + label + " ghost is ready. Use " + command + " on to show its paths.");
     }
 
-    void record(UUID player, int hole, List<Location> frames) {
+    public void record(UUID player, int hole, List<Location> frames) {
         if (frames.size() < 2) return;
         int count = Math.min(frames.size(), FlightGhost.MAX_POINTS_PER_THROW);
         var points = new ArrayList<FlightGhost.Point>(count);
@@ -100,12 +101,17 @@ public final class RoundGhosts {
         if (card == null || !card.completedBy(player, round.getCourse().holes()) || played == null) return null;
         var holes = new ArrayList<FlightGhost.Hole>();
         for (int hole = 0; hole < round.getCourse().holes(); hole++) {
-            Integer score = card.getHoleScores().get(hole);
-            var throwsInHole = played.get(hole);
-            if (score == null || throwsInHole == null || throwsInHole.size() > score) return null;
-            holes.add(new FlightGhost.Hole(score, throwsInHole));
+            var recorded = recordedHole(player, hole, card.getHoleScores().get(hole));
+            if (recorded == null) return null;
+            holes.add(recorded);
         }
         return new FlightGhost(holes);
+    }
+
+    public FlightGhost.Hole recordedHole(UUID player, int hole, Integer score) {
+        var played = paths.get(player);
+        var throwsInHole = played == null ? null : played.get(hole);
+        return score == null || throwsInHole == null || throwsInHole.size() > score ? null : new FlightGhost.Hole(score, throwsInHole);
     }
 
     public void command(Player player, String option) {
@@ -124,8 +130,8 @@ public final class RoundGhosts {
     }
 
     public Integer bestOnHole(UUID id, int hole) {
-        var best = ghost(id);
-        return best == null ? null : best.holes().get(hole).strokes();
+        var best = ghostHole(id, hole);
+        return best == null ? null : best.strokes();
     }
 
     private void setVisible(Player player, boolean enabled) {
@@ -161,16 +167,24 @@ public final class RoundGhosts {
         ScoreCard card = round.getScoreCardById(player.getUniqueId());
         if (card == null) return;
         player.sendMessage(ChatColor.AQUA + label + " ghost scorecard • Best " + best.totalStrokes() + " strokes");
-        for (int hole = 0; hole < best.holes().size(); hole++) player.sendMessage(ChatColor.GRAY + holeLine(card, best, hole));
-        int finished = card.getHoleScores().size();
+        int first = baselines.get(player.getUniqueId()).firstHole();
+        long delta = 0;
+        int finished = 0;
+        for (int i = 0; i < best.holes().size(); i++) {
+            int hole = first + i;
+            int target = best.holes().get(i).strokes();
+            player.sendMessage(ChatColor.GRAY + holeLine(card, target, hole));
+            Integer actual = card.getHoleScores().get(hole);
+            if (actual != null) { delta += (long) actual - target; finished++; }
+        }
         if (finished > 0) player.sendMessage(ChatColor.AQUA + "Through " + finished
-                + (finished == 1 ? " hole: " : " holes: ") + difference(delta(card, best)));
+                + (finished == 1 ? " hole: " : " holes: ") + difference(delta));
     }
 
-    void announceHole(UUID id, ScoreCard card, int hole) {
-        FlightGhost best = ghost(id);
+    public void announceHole(UUID id, ScoreCard card, int hole) {
+        var best = ghostHole(id, hole);
         Player player = Bukkit.getPlayer(id);
-        if (best != null && player != null) player.sendMessage(ChatColor.AQUA + label + " ghost • " + holeLine(card, best, hole));
+        if (best != null && player != null) player.sendMessage(ChatColor.AQUA + label + " ghost • " + holeLine(card, best.strokes(), hole));
     }
 
     String target(UUID id, int hole) {
@@ -178,21 +192,21 @@ public final class RoundGhosts {
         return best == null ? "" : " §7• §bBest on hole: " + best;
     }
 
-    void tick() {
+    public void tick() {
         for (UUID id : visible) {
             Player player = Bukkit.getPlayer(id);
             if (player != null) draw(player);
         }
     }
 
-    void remove(UUID player) {
+    public void remove(UUID player) {
         stopPlayback(player);
         paths.remove(player);
         visible.remove(player);
         baselines.remove(player);
     }
 
-    void clear() {
+    public void clear() {
         playing.values().forEach(BukkitTask::cancel);
         playing.clear();
         paths.clear();
@@ -202,9 +216,9 @@ public final class RoundGhosts {
 
     private void draw(Player player) {
         if (!canView(player)) return;
-        FlightGhost best = ghost(player.getUniqueId());
+        var best = ghostHole(player.getUniqueId(), round.getCurrentHole());
         if (best == null) return;
-        var shots = best.holes().get(round.getCurrentHole()).throwsInOrder();
+        var shots = best.throwsInOrder();
         int count = shots.stream().mapToInt(List::size).sum();
         int step = Bounds.ceilDiv(count, DOTS_PER_UPDATE);
         Location viewer = player.getLocation();
@@ -219,7 +233,7 @@ public final class RoundGhosts {
 
     private void replay(Player player) {
         UUID id = player.getUniqueId();
-        FlightGhost best = ghost(id);
+        var best = ghostHole(id, round.getCurrentHole());
         if (best == null) {
             sendUnavailable(player);
             return;
@@ -231,7 +245,7 @@ public final class RoundGhosts {
 
         stopPlayback(id);
         int hole = round.getCurrentHole();
-        var shots = best.holes().get(hole).throwsInOrder();
+        var shots = best.throwsInOrder();
         player.sendMessage(ChatColor.AQUA + "Replaying your " + label + " ghost on hole " + (hole + 1) + ".");
         var task = new BukkitRunnable() {
             private int shot;
@@ -274,6 +288,13 @@ public final class RoundGhosts {
         return baseline == null ? null : baseline.ghost();
     }
 
+    private FlightGhost.Hole ghostHole(UUID player, int hole) {
+        Baseline baseline = baselines.get(player);
+        if (baseline == null || baseline.ghost() == null) return null;
+        int index = hole - baseline.firstHole();
+        return index < 0 || index >= baseline.ghost().holes().size() ? null : baseline.ghost().holes().get(index);
+    }
+
     private void sendUnavailable(Player player) {
         Baseline best = baselines.get(player.getUniqueId());
         if (best == null) player.sendMessage(ChatColor.YELLOW + "Hole out on every hole to record your first " + label + " ghost.");
@@ -281,16 +302,10 @@ public final class RoundGhosts {
                 + " strokes. Match or beat it to record a ghost.");
     }
 
-    private static String holeLine(ScoreCard card, FlightGhost best, int hole) {
-        int target = best.holes().get(hole).strokes();
+    private static String holeLine(ScoreCard card, int target, int hole) {
         Integer played = card.getHoleScores().get(hole);
         return "Hole " + (hole + 1) + ": You " + (played == null ? "—" : played) + " | Best " + target
                 + (played == null ? "" : " | " + difference(played - target));
-    }
-
-    private static long delta(ScoreCard card, FlightGhost best) {
-        return card.getHoleScores().entrySet().stream()
-                .mapToLong(entry -> (long) entry.getValue() - best.holes().get(entry.getKey()).strokes()).sum();
     }
 
     private static String difference(long delta) {

@@ -1,6 +1,9 @@
 package normalmanv2.normalDiscGolf.impl.round;
 
 import normalmanv2.normalDiscGolf.impl.util.Bounds;
+import normalmanv2.normalDiscGolf.NormalDiscGolfPlugin;
+import normalmanv2.normalDiscGolf.impl.admin.DiagnosticReports.RoundEvent;
+import normalmanv2.normalDiscGolf.impl.admin.DiagnosticReports.Stage;
 import normalmanv2.normalDiscGolf.api.round.GameRound;
 import normalmanv2.normalDiscGolf.api.team.Team;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
@@ -25,6 +28,7 @@ public final class RoundPresentation {
         return preview == null ? null : preview.guidance();
     }
     public static boolean placePlayersAtCurrentTee(Plugin plugin, RoundImpl round, boolean preview) {
+        syncTurnModes(round, round.play().thrower(round.play().currentTeam()));
         for (Team team : round.getTeams()) for (UUID id : team.getTeamMembers()) {
             Player player = Bukkit.getPlayer(id);
             if (player != null && !teleportToCurrentTee(plugin, player, round, preview)) {
@@ -104,6 +108,35 @@ public final class RoundPresentation {
         return player.teleport(destination) && player.getWorld() == destination.getWorld();
     }
 
+    static boolean returnToRound(Player player, RoundImpl round) {
+        var play = round.play();
+        UUID id = player.getUniqueId();
+        Team current = play.currentTeam();
+        boolean active = id.equals(play.thrower(current)) && !play.turnBlocked();
+        Location lie = play.lie(current == null ? play.team(id) : current);
+        if (lie == null) return false;
+        Location destination = active ? aimAtBasket(round, lie) : watchingPosition(round, player, lie);
+        if (!moveToCourse(player, destination)) return false;
+        RoundFormat format = RoundFormat.of(round);
+        boolean spectator = format != null && format.usesDoublesTeams() && !active;
+        player.setGameMode(spectator ? GameMode.SPECTATOR : GameMode.ADVENTURE);
+        if (!spectator) player.setAllowFlight(false);
+        player.setInvulnerable(true);
+        player.setCollidable(false);
+        player.setFoodLevel(20);
+        player.setFireTicks(0);
+        player.closeInventory();
+        normalmanv2.normalDiscGolf.impl.listener.RoundPlayerListener.equipRoundKit(player, round);
+        return true;
+    }
+
+    private static Location aimAtBasket(RoundImpl round, Location lie) {
+        var tee = round.getCourse().tee(lie.getWorld(), round.getCurrentHole());
+        if (lie.distanceSquared(tee) < .01) return tee;
+        return lie.clone().setDirection(round.getCourse().basket(lie.getWorld(), round.getCurrentHole())
+                .toVector().subtract(lie.toVector()));
+    }
+
     public static void skip(Player player) {
         Preview preview = PREVIEWS.get(player.getUniqueId());
         if (preview == null) return;
@@ -111,11 +144,20 @@ public final class RoundPresentation {
         if (!moveToCourse(player, preview.destination())) {
             reportBlockedTee(preview.round(), player);
             NDGManager.getInstance().getRoundHandler().cancelRound(preview.round());
+        } else {
+            RoundImpl round = preview.round();
+            syncTurnModes(round, round.play().thrower(round.play().currentTeam()));
         }
     }
 
     private static void reportBlockedTee(RoundImpl round, Player player) {
+        recordFailedHandoff(round, Stage.PREVIEW);
         round.play().message(ChatColor.RED + "Could not move " + player.getName() + " to the tee. You can queue again.");
+    }
+
+    private static void recordFailedHandoff(RoundImpl round, Stage stage) {
+        NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class).diagnosticReports()
+                .noteRoundEvent(round, RoundEvent.HANDOFF_FAILED, stage);
     }
     public static void cancel(Player player) {
         Preview preview = PREVIEWS.remove(player.getUniqueId());
@@ -167,9 +209,11 @@ public final class RoundPresentation {
 
     /** Clear the throwing lane and return the next thrower to the server-owned lie. */
     public static void prepareTurn(RoundImpl round) {
-        UUID active = round.play().thrower(round.play().currentTeam());
+        Team teamOnTurn = round.play().currentTeam();
+        UUID active = round.play().thrower(teamOnTurn);
+        syncTurnModes(round, active);
         if (active == null || isPreviewing(round)) return;
-        Location lie = round.play().lie(round.play().currentTeam());
+        Location lie = round.play().lie(teamOnTurn);
         if (lie == null) return;
         for (Team team : round.getTeams()) for (UUID id : team.getTeamMembers()) {
             Player player = Bukkit.getPlayer(id);
@@ -178,16 +222,22 @@ public final class RoundPresentation {
                 player.teleport(watchingPosition(round,player,lie));
         }
         Player thrower = Bukkit.getPlayer(active);
-        if (thrower != null) {
-            Location destination = lie.clone();
-            var tee = round.getCourse().tee(lie.getWorld(), round.getCurrentHole());
-            if (lie.distanceSquared(tee) < .01) {
-                destination.setYaw(tee.getYaw());
-                destination.setPitch(tee.getPitch());
-            } else {
-                destination.setDirection(round.getCourse().basket(lie.getWorld(),round.getCurrentHole()).toVector().subtract(lie.toVector()));
-            }
-            thrower.teleport(destination);
+        if (thrower != null && !moveToCourse(thrower, aimAtBasket(round, lie))) {
+            recordFailedHandoff(round, Stage.TURN);
+            thrower.sendMessage(ChatColor.RED + "Could not move you to your lie. Use /ndg lie to retry.");
+        }
+    }
+
+    static void syncTurnModes(RoundImpl round, UUID active) {
+        RoundFormat format = RoundFormat.of(round);
+        if (round.isOver() || format == null || !format.usesDoublesTeams()) return;
+        for (Team team : round.getTeams()) for (UUID id : team.getTeamMembers()) {
+            Player player = Bukkit.getPlayer(id);
+            if (player == null || isPreviewing(player) || round.play().spectating().viewing(id)) continue;
+            GameMode desired = id.equals(active) ? GameMode.ADVENTURE : GameMode.SPECTATOR;
+            if (player.getGameMode() == desired) continue;
+            if (player.getGameMode() == GameMode.SPECTATOR) player.setSpectatorTarget(null);
+            player.setGameMode(desired);
         }
     }
 

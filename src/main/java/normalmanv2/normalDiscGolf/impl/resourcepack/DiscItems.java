@@ -32,8 +32,19 @@ public final class DiscItems {
         return applyModel(discItem(type, name), findModel(type, name), player, display, false);
     }
 
-    public static ItemStack flightItem(DiscType type, String name, Player player, boolean night) {
-        return applyModel(discItem(type, name), findModel(type, name), player, true, night);
+    public static ItemStack flightItem(DiscModel model, Player player, boolean night) {
+        return applyModel(discItem(model.type(), model.displayName()), model, player, true, night);
+    }
+
+    public static boolean hasVisualModel(ItemStack item) {
+        ItemMeta meta = item.getItemMeta();
+        NamespacedKey key = BukkitCompatibility.itemModel(meta);
+        return (key != null && key.getNamespace().equals("ndg")) || meta.hasCustomModelData();
+    }
+
+    public static boolean hasGeometry(DiscModel model) {
+        var custom = NDGManager.getInstance().getDiscCatalog().assets(model);
+        return custom == null || custom.hasGeometry();
     }
 
     public static boolean hasShaderFlightModel(ItemStack item) {
@@ -41,7 +52,7 @@ public final class DiscItems {
         return NativeDiscShaders.isFlight(key);
     }
 
-    private static DiscModel findModel(DiscType type, String name) {
+    public static DiscModel findModel(DiscType type, String name) {
         return NDGManager.getInstance().getDiscCatalog().models().stream()
                 .filter(disc -> disc.type() == type && disc.displayName().equals(name))
                 .findFirst().orElse(DiscModel.starter(type));

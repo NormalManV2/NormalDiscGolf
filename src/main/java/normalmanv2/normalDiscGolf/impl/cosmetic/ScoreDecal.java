@@ -15,7 +15,8 @@ public enum ScoreDecal {
     NONE("No Decal", 0, Material.BARRIER, "Use the standard basket celebration."),
     GOLD_RING("Gold Ring", 60, Material.GOLD_NUGGET, "A gold halo capped with sparks."),
     AURORA_SPIRAL("Aurora Spiral", 90, Material.AMETHYST_SHARD, "Twin teal and violet spirals."),
-    EMBER_BLOOM("Ember Bloom", 120, Material.BLAZE_POWDER, "A red and orange starburst.");
+    EMBER_BLOOM("Ember Bloom", 120, Material.BLAZE_POWDER, "A red and orange starburst."),
+    TOUR_LAUREL("Tour Laurel", 0, Material.OAK_LEAVES, "Two gold and green branches crown the basket.");
 
     private final String displayName;
     private final int price;
@@ -32,6 +33,7 @@ public enum ScoreDecal {
     public String id() { return name().toLowerCase(Locale.ROOT).replace('_', '-'); }
     public String displayName() { return displayName; }
     public int price() { return price; }
+    public boolean tourReward() { return this == TOUR_LAUREL; }
     public Material icon() { return icon; }
     public String description() { return description; }
 
@@ -85,6 +87,17 @@ public enum ScoreDecal {
                         dust(origin, viewer, step < 3 ? orange : red, step * .36, angle, step * .23);
                     }
                     emit(offset(origin, 1.65, angle, 1.1), viewer, Particle.FLAME, null);
+                }
+            }
+            case TOUR_LAUREL -> {
+                var green = new Particle.DustOptions(Color.fromRGB(102, 230, 120), 1.3f);
+                var gold = new Particle.DustOptions(Color.fromRGB(255, 206, 83), 1f);
+                for (int side : new int[]{-1, 1}) for (int i = 0; i <= 10; i++) {
+                    double height = i * .12;
+                    double spread = side * Math.sin(i * .22) * 1.15;
+                    emit(origin.clone().add(spread, height, 0), viewer, BukkitCompatibility.DUST, green);
+                    if (i % 2 == 0) emit(origin.clone().add(spread + side * .26, height + .15, 0), viewer,
+                            BukkitCompatibility.DUST, gold);
                 }
             }
         }

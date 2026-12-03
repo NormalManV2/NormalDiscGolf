@@ -48,7 +48,6 @@ public abstract class ThrowTechnique {
         if (physics.flightPhase() > Constants.GRAVITY_PHASE_START) {
             velocity.setY(velocity.getY() - gravity(disc));
         }
-        // Positive Y rotation bends a backhand left. Negative turn bends it right.
         velocity.rotateAroundY(bendSign * (physics.turnRadians() + physics.fadeRadians()));
     }
 

@@ -20,12 +20,12 @@ public final class WeeklyTournamentRound extends CompetitionRound {
     @Override public int strokeLimit() { return getCourse().strokeLimit(); }
     public WeeklyTournament.Definition event() { return getCourse().event(); }
 
-    void retainCompletedCard(UUID player) {
+    public void retainCompletedCard(UUID player) {
         ScoreCard card = getScoreCardById(player);
         if (eligible(card, player)) completedDepartures.put(player, card);
     }
 
-    boolean hasCompletedDepartures() { return !completedDepartures.isEmpty(); }
+    public boolean hasCompletedDepartures() { return !completedDepartures.isEmpty(); }
 
     public ScoreCard finalCard(UUID player) {
         ScoreCard departed = completedDepartures.get(player);

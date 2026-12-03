@@ -195,7 +195,9 @@ public class CourseGrid {
                 int orientation = random.nextInt(8);
                 List<Tile> path = new ArrayList<>();
                 int[] last = null;
-                for (int[] waypoint : shortLayout ? layout.shortWaypoints() : layout.waypoints) {
+                int[][] positions = layout.positions(shortLayout, terrainSettings.distanceScale());
+                for (int waypointIndex = 0; waypointIndex < positions.length - 1; waypointIndex++) {
+                    int[] waypoint = positions[waypointIndex];
                     int[] next = ParklandHole.transform(waypoint[0], waypoint[1], orientation);
                     if (last != null) {
                         int steps = Math.max(Math.abs(next[0] - last[0]), Math.abs(next[1] - last[1]));
@@ -216,7 +218,8 @@ public class CourseGrid {
                 teeLocations.put(i, tee); holeLocations.put(i, pin);
                 tileAtPoint(tee).collapseTo(TileTypes.TEE); tileAtPoint(pin).collapseTo(TileTypes.PIN);
                 holePars.put(i, courseLayout.par(layout.par));
-                int[] hazard = ParklandHole.transform(layout.hazardX, layout.hazardZ, orientation);
+                int[] hazardPosition = positions[positions.length - 1];
+                int[] hazard = ParklandHole.transform(hazardPosition[0], hazardPosition[1], orientation);
                 Tile hazardTile = grid[cellX + hazard[0]][cellZ + hazard[1]];
                 if (!path.contains(hazardTile)) plannedHazards.put(hazardTile, layout.hazard);
             }
@@ -231,6 +234,8 @@ public class CourseGrid {
         Set<Long> reservedTiles = new HashSet<>();
         int minDistance = Math.max(6, Math.min(width, depth) / 4);
         int maxDistance = Math.max(minDistance + 8, (int) Math.round(Math.hypot(width, depth) * 0.65));
+        minDistance = (int)Math.round(minDistance * terrainSettings.distanceScale());
+        maxDistance = (int)Math.round(maxDistance * terrainSettings.distanceScale());
 
         for (int holeId = 0; holeId < numHoles; holeId++) {
             int[] tee = findTeeTile(holeId, reservedTiles);

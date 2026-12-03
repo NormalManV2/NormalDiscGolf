@@ -9,6 +9,10 @@ import normalmanv2.normalDiscGolf.impl.disc.DiscModel;
 import normalmanv2.normalDiscGolf.impl.disc.ArcadeDisc;
 import normalmanv2.normalDiscGolf.impl.resourcepack.DiscItems;
 import normalmanv2.normalDiscGolf.impl.round.*;
+import normalmanv2.normalDiscGolf.impl.round.ArcadeRound;
+import normalmanv2.normalDiscGolf.impl.round.CompetitionRound;
+import normalmanv2.normalDiscGolf.impl.round.DiscRouletteRound;
+import normalmanv2.normalDiscGolf.impl.round.OneDiscRound;
 import org.bukkit.*;
 import org.bukkit.entity.Player;
 import org.bukkit.event.*;
@@ -35,10 +39,20 @@ public final class RoundPlayerListener implements Listener {
         ItemStack item=new ItemStack(material); var meta=item.getItemMeta(); meta.setDisplayName(title); item.setItemMeta(meta); return control(item,action);
     }
     public static void giveKit(Player player, RoundImpl round) {
-        player.getInventory().clear();
         var bag = round instanceof CompetitionRound competition ? competition.loanerBag()
                 : NDGManager.getInstance().getPlayerDataManager().getOrCreatePlayerData(player.getUniqueId()).getDiscBag();
         round.play().setPackedDiscs(player.getUniqueId(), bag.packed());
+        equipRoundKit(player, round);
+        if (round.play().usesOneDisc())
+            player.sendMessage("§aOne Disc Challenge. Open the bundle or use /ndg bag to lock one disc for the whole round.");
+        else if (round.play().usesRoulette())
+            player.sendMessage("§dDisc Roulette. Each turn draws a disc from your bag. Right-click it to aim, then click to release.");
+        else player.sendMessage("§aChoose a disc, right-click to aim, then click to release. Swap hands changes backhand / forehand.");
+        player.sendMessage("§7Sneak + swap hands cycles the release angle. Open Shot Setup in the round bag or use /ndg shot menu.");
+    }
+
+    public static void equipRoundKit(Player player, RoundImpl round) {
+        player.getInventory().clear();
         var discs = round.play().throwableDiscs(player.getUniqueId());
         int slots = round instanceof ArcadeRound ? ARCADE_FIRST_SLOT : DISC_HOTBAR_SLOTS;
         for (int i = 0; i < Math.min(slots, discs.size()); i++)
@@ -48,13 +62,7 @@ public final class RoundPlayerListener implements Listener {
         player.getInventory().setItem(6,tool(Material.COMPASS,"§eReturn to lie","lie"));
         player.getInventory().setItem(7,tool(Material.BUNDLE,"§bRound Disc Bag","bag"));
         player.getInventory().setItem(8,tool(Material.BOOK,"§aScorecard","score"));
-        player.getInventory().setHeldItemSlot(round.play().usesOneDisc() || round.play().usesRoulette() ? 7 : 0);
-        if (round.play().usesOneDisc())
-            player.sendMessage("§aOne Disc Challenge. Open the bundle or use /ndg bag to lock one disc for the whole round.");
-        else if (round.play().usesRoulette())
-            player.sendMessage("§dDisc Roulette. Each turn draws a disc from your bag. Right-click it to aim, then click to release.");
-        else player.sendMessage("§aChoose a disc, right-click to aim, then click to release. Swap hands changes backhand / forehand.");
-        player.sendMessage("§7Sneak + swap hands cycles the release angle. Open Shot Setup in the round bag or use /ndg shot menu.");
+        player.getInventory().setHeldItemSlot(discs.isEmpty() ? 7 : 0);
     }
 
     private static ItemStack kitDisc(Player player, DiscModel model) {
@@ -189,8 +197,10 @@ public final class RoundPlayerListener implements Listener {
         if (event.getCause() != PlayerTeleportEvent.TeleportCause.SPECTATE) return;
         Player player = event.getPlayer();
         RoundImpl round = round(player);
-        if (round != null && !round.play().spectating().permitsSpectatorTeleport(player.getUniqueId(), event.getTo()))
-            event.setCancelled(true);
+        if (round == null) return;
+        var to = event.getTo();
+        if (to == null || to.getWorld() != round.world()
+                || !round.play().spectating().permitsSpectatorTeleport(player.getUniqueId(), to)) event.setCancelled(true);
     }
     @EventHandler public void recoverSkyFall(PlayerMoveEvent event) {
         var to = event.getTo();
@@ -198,7 +208,8 @@ public final class RoundPlayerListener implements Listener {
                 || event instanceof PlayerTeleportEvent || event.isCancelled()) return;
         Player player = event.getPlayer();
         RoundImpl round = round(player);
-        if (round == null || !player.getWorld().getName().equals(round.getId()) || RoundPresentation.isPreviewing(player)
+        if (round == null || !player.getWorld().getName().equals(round.getId())
+                || player.getGameMode() == org.bukkit.GameMode.SPECTATOR
                 || round.getCourse().grid().terrain() != CourseTerrain.SKY) return;
         var lie = round.play().lie(round.play().team(player.getUniqueId()));
         if (lie != null) {

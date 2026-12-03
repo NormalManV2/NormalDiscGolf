@@ -12,6 +12,9 @@ import normalmanv2.normalDiscGolf.impl.course.library.CourseLibraryStore;
 import normalmanv2.normalDiscGolf.impl.course.library.CourseRecords;
 import normalmanv2.normalDiscGolf.impl.course.library.FeaturedChallenge;
 import normalmanv2.normalDiscGolf.impl.course.library.FileCourseLibraryStore;
+import normalmanv2.normalDiscGolf.impl.course.library.FriendChallenges;
+import normalmanv2.normalDiscGolf.impl.course.library.SignatureRecords;
+import normalmanv2.normalDiscGolf.impl.course.library.ClubhouseTours;
 import normalmanv2.normalDiscGolf.impl.course.difficulty.CourseDifficulty;
 import normalmanv2.normalDiscGolf.impl.course.obstacle.ObstacleImpl;
 import normalmanv2.normalDiscGolf.impl.disc.DiscModel;
@@ -51,6 +54,9 @@ public class NDGManager {
     private final CourseLibraryStore courseLibrary;
     private final CourseRecords courseRecords;
     private final FeaturedChallenge featuredChallenge;
+    private final FriendChallenges friendChallenges;
+    private final SignatureRecords signatureRecords;
+    private final ClubhouseTours clubhouseTours;
     private final DailyCompetition dailyCompetition;
     private final Clubhouse clubhouse;
     private final RankedSeasons rankedSeasons;
@@ -78,6 +84,10 @@ public class NDGManager {
         this.courseRecords = new CourseRecords(plugin.getDataFolder().toPath().resolve("course-library").resolve("records"));
         this.featuredChallenge = new FeaturedChallenge(plugin.getDataFolder().toPath().resolve("course-library/challenges"),
                 courseLibrary, java.time.Clock.systemUTC());
+        var clubEvents = plugin.getDataFolder().toPath().resolve("course-library/clubhouse");
+        this.friendChallenges = new FriendChallenges(clubEvents.resolve("friends"));
+        this.signatureRecords = new SignatureRecords(clubEvents.resolve("signature"));
+        this.clubhouseTours = new ClubhouseTours(clubEvents.resolve("tours"), java.time.Clock.systemUTC());
         this.dailyCompetition = new DailyCompetition(plugin.getDataFolder().toPath().resolve("daily-courses"),
                 plugin::getConfig, java.time.Clock.systemUTC());
         this.clubhouse = new Clubhouse(plugin);
@@ -154,6 +164,9 @@ public class NDGManager {
     public CustomCourseStore getCustomCourses() { return customCourses; }
     public CourseLibraryStore getCourseLibrary() { return courseLibrary; }
     public CourseRecords getCourseRecords() { return courseRecords; }
+    public FriendChallenges getFriendChallenges() { return friendChallenges; }
+    public SignatureRecords getSignatureRecords() { return signatureRecords; }
+    public ClubhouseTours getClubhouseTours() { return clubhouseTours; }
     public FeaturedChallenge getFeaturedChallenge() { return featuredChallenge; }
     public DailyCompetition getDailyCompetition() { return dailyCompetition; }
     public Clubhouse getClubhouse() { return clubhouse; }

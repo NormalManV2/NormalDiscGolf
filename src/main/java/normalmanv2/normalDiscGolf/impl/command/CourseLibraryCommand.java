@@ -23,6 +23,8 @@ import java.util.function.Function;
 import java.util.logging.Level;
 
 final class CourseLibraryCommand {
+    static final List<String> ACTIONS = List.of("code", "save-code", "play-code", "board-code", "records-code", "record-code",
+            "manage", "play", "rename", "share", "revoke", "board", "records", "play-record", "favorite", "unfavorite", "ghost");
     enum SharedAction {
         PREVIEW, SAVE, PLAY, BOARD, RECORDS, PLAY_RECORD;
 

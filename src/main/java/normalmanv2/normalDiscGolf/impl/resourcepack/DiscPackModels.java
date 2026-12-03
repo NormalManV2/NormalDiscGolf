@@ -1,5 +1,6 @@
 package normalmanv2.normalDiscGolf.impl.resourcepack;
 
+import normalmanv2.normalDiscGolf.api.disc.DiscType;
 import normalmanv2.normalDiscGolf.impl.disc.DiscModel;
 import normalmanv2.normalDiscGolf.impl.disc.DiscCatalog;
 import normalmanv2.normalDiscGolf.impl.disc.DiscAppearance;
@@ -31,11 +32,11 @@ final class DiscPackModels {
             DiscAppearance colors = disc.appearance();
             boolean starterDriver = id.equals(DiscModel.STARTER_DRIVER.id());
             PackedIntegration.entry(zip, "assets/ndg/textures/item/" + id + "_plate.png",
-                    starterDriver ? plateTexture(0xc97a4c, 0xb46a41, 0xe3ac7a, 0xead3aa)
-                            : plateTexture(colors.plate(), mix(colors.plate(), colors.rim(), .28),
+                    starterDriver ? plateTexture(disc, 0xc97a4c, 0xb46a41, 0xe3ac7a, 0xead3aa)
+                            : plateTexture(disc, colors.plate(), mix(colors.plate(), colors.rim(), .28),
                             mix(colors.plate(), colors.accent(), .55), colors.accent()));
             PackedIntegration.entry(zip, "assets/ndg/textures/item/" + id + "_rim.png",
-                    solidTexture(starterDriver ? 0xb66b42 : colors.rim()));
+                    rimTexture(starterDriver ? 0xb66b42 : colors.rim()));
             PackedIntegration.entry(zip, "assets/ndg/models/item/" + id + ".json",
                     starterDriver ? driverModel(disc, false, false) : model(disc));
         }
@@ -57,7 +58,7 @@ final class DiscPackModels {
 
     static String flightModel(DiscModel disc, boolean night) {
         if (disc.id().equals(DiscModel.STARTER_DRIVER.id())) return driverModel(disc, true, night);
-        List<Layer> profile = layers(disc.appearance().shape());
+        List<Layer> profile = layers(disc);
         Layer rim = profile.stream().filter(layer -> layer.texture.equals("#rim"))
                 .max(java.util.Comparator.comparingDouble(Layer::outer)).orElseThrow();
         List<String> elements = new ArrayList<>();
@@ -79,7 +80,7 @@ final class DiscPackModels {
 
     private static String model(DiscModel disc) {
         List<String> elements = new ArrayList<>();
-        for (Layer layer : layers(disc.appearance().shape())) addLayer(elements, layer, -1);
+        for (Layer layer : layers(disc)) addLayer(elements, layer, -1);
         return modelJson(disc, elements, false);
     }
 
@@ -116,19 +117,39 @@ final class DiscPackModels {
 
     private record Layer(double outer, double inner, double fromY, double toY, String texture) {}
 
-    private static List<Layer> layers(DiscAppearance.Shape shape) {
+    private static List<Layer> layers(DiscModel disc) {
+        var shape = disc.appearance().shape();
+        if (disc.type() == DiscType.DRIVER
+                && (shape == DiscAppearance.Shape.DOME || shape == DiscAppearance.Shape.LOW_PROFILE)) {
+            double crown = shape == DiscAppearance.Shape.DOME ? 8.78 : 8.43;
+            return List.of(
+                    new Layer(6.05, 4.85, 7.12, 7.38, "#rim"),
+                    new Layer(6.92, 4.85, 7.38, 7.68, "#rim"),
+                    new Layer(7.53, 4.85, 7.68, 7.98, "#rim"),
+                    new Layer(7.45, 0, 7.98, 8.17, "#rim"),
+                    new Layer(6.84, 0, 8.17, crown - .12, "#plate"),
+                    new Layer(4.9, 0, crown - .12, crown, "#plate"));
+        }
         return switch (shape) {
-            case CLASSIC -> List.of(new Layer(7, 0, 6, 8.5, "#rim"), new Layer(6.2, 0, 8.5, 9.4, "#plate"));
-            case ROUNDED -> List.of(new Layer(6.2, 0, 6.2, 7, "#rim"), new Layer(7.35, 0, 7, 8.1, "#rim"),
-                    new Layer(6.55, 0, 8.1, 8.9, "#plate"));
-            case DOME -> List.of(new Layer(7.3, 0, 6.9, 7.8, "#rim"), new Layer(6.8, 0, 7.8, 8.5, "#plate"),
-                    new Layer(5.4, 0, 8.5, 9.12, "#plate"), new Layer(3.65, 0, 9.12, 9.5, "#plate"));
-            case PUDDLE -> List.of(new Layer(7.2, 0, 6.3, 7.7, "#rim"), new Layer(6.85, 0, 7.7, 8.15, "#plate"),
-                    new Layer(7.2, 5.35, 8.15, 9.2, "#plate"));
-            case BEVELED -> List.of(new Layer(5.35, 0, 6.25, 6.9, "#rim"), new Layer(7.45, 0, 6.9, 7.7, "#rim"),
-                    new Layer(6.25, 0, 7.7, 8.55, "#plate"));
-            case LOW_PROFILE -> List.of(new Layer(7.6, 0, 7.25, 7.95, "#rim"),
-                    new Layer(6.8, 0, 7.95, 8.4, "#plate"));
+            case CLASSIC -> List.of(new Layer(6.65, 6.13, 6.05, 6.45, "#rim"),
+                    new Layer(7.11, 6.13, 6.45, 7.02, "#rim"), new Layer(7.26, 6.13, 7.02, 8.1, "#rim"),
+                    new Layer(7.04, 0, 8.1, 8.46, "#rim"), new Layer(6.62, 0, 8.46, 8.66, "#plate"));
+            case ROUNDED -> List.of(new Layer(6.26, 5.7, 6.58, 7, "#rim"),
+                    new Layer(7.07, 5.7, 7, 7.38, "#rim"), new Layer(7.43, 0, 7.38, 8.08, "#rim"),
+                    new Layer(7.3, 0, 8.08, 8.37, "#rim"), new Layer(6.85, 0, 8.37, 8.66, "#plate"));
+            case DOME -> List.of(new Layer(6.8, 6.05, 6.72, 7.07, "#rim"),
+                    new Layer(7.32, 6.05, 7.07, 7.81, "#rim"), new Layer(7.13, 0, 7.81, 8.1, "#rim"),
+                    new Layer(6.78, 0, 8.1, 8.42, "#plate"), new Layer(5.45, 0, 8.42, 8.76, "#plate"),
+                    new Layer(3.55, 0, 8.76, 8.94, "#plate"));
+            case PUDDLE -> List.of(new Layer(6.7, 5.96, 6.36, 6.82, "#rim"),
+                    new Layer(7.32, 5.96, 6.82, 8.04, "#rim"), new Layer(7.26, 0, 8.04, 8.37, "#plate"),
+                    new Layer(7.08, 5.58, 8.37, 8.63, "#plate"));
+            case BEVELED -> List.of(new Layer(5.9, 5.1, 6.73, 7.17, "#rim"),
+                    new Layer(6.88, 5.1, 7.17, 7.58, "#rim"), new Layer(7.46, 0, 7.58, 8.02, "#rim"),
+                    new Layer(6.97, 0, 8.02, 8.4, "#plate"), new Layer(5.27, 0, 8.4, 8.58, "#plate"));
+            case LOW_PROFILE -> List.of(new Layer(6.8, 5.7, 7.05, 7.39, "#rim"),
+                    new Layer(7.6, 5.7, 7.39, 7.95, "#rim"), new Layer(7.43, 0, 7.95, 8.15, "#rim"),
+                    new Layer(6.85, 0, 8.15, 8.4, "#plate"));
         };
     }
 
@@ -168,20 +189,35 @@ final class DiscPackModels {
                 + edge + ",\"east\":" + edge + ",\"west\":" + edge + "}}";
     }
 
-    private static byte[] plateTexture(int base, int outerRing, int innerRing, int foil) throws IOException {
-        BufferedImage image = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
-        for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
-            double radius = Math.hypot(x - 31.5, y - 31.5);
-            int shade = (int) (5 * Math.cos(radius * .22) + (x + y) / 24.0);
-            int rgb = shade(base, shade);
-            // Fine molded rings and an off-center foil stamp make spin visible.
-            if (Math.abs(radius - 22) < .65) rgb = outerRing;
-            if (Math.abs(radius - 18.5) < .55) rgb = innerRing;
-            double stampX = x - (y - 21) * .43;
-            boolean stamp = y >= 21 && y <= 34 && (Math.abs(stampX - 23) < 1.2 || Math.abs(stampX - 30) < 1.2);
-            boolean underline = y >= 35 && y <= 36 && x >= 28 && x <= 42;
-            if (stamp || underline) rgb = foil;
+    private static byte[] plateTexture(DiscModel disc, int base, int outerRing, int innerRing, int foil) throws IOException {
+        BufferedImage image = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
+        int stampSeed = disc.id().hashCode();
+        double stampWidth = 1.4 + Math.floorMod(stampSeed, 3) * .35;
+        for (int y = 0; y < 128; y++) for (int x = 0; x < 128; x++) {
+            double radius = Math.hypot(x - 63.5, y - 63.5);
+            int grain = Math.floorMod(x * 37 ^ y * 61 ^ stampSeed, 5) - 2;
+            int rgb = shade(base, grain + (int) (4 * Math.cos(radius * .13) - radius * .12));
+            if (Math.abs(radius - 53) < .65) rgb = outerRing;
+            if (Math.abs(radius - 46) < .55 || Math.abs(radius - 43.5) < .45) rgb = innerRing;
+            double dx = x - 63.5, dy = y - 55.5;
+            boolean stamp = switch (disc.type()) {
+                case DRIVER -> Math.abs(dx - dy * .6) < stampWidth && Math.abs(dy) < 11
+                        || Math.abs(dx - dy * .6 - 9) < stampWidth && Math.abs(dy) < 8;
+                case MID_RANGE -> Math.abs(Math.abs(dx) + Math.abs(dy) * 1.4 - 14) < stampWidth;
+                case PUTTER -> Math.abs(Math.hypot(dx, dy) - 12) < stampWidth && dy > -8
+                        || Math.abs(dx) < stampWidth && dy > -10 && dy < 2;
+            };
+            if (stamp || y >= 73 && y <= 74 && x >= 57 && x <= 77) rgb = shade(foil, (int) ((x - y) * .14));
             image.setRGB(x, y, 0xff000000 | rgb);
+        }
+        return png(image);
+    }
+
+    private static byte[] rimTexture(int color) throws IOException {
+        var image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
+            int shade = (int) (19 * Math.sin(y * Math.PI / 31) - 13 + Math.sin(x * .6) * 1.5);
+            image.setRGB(x, y, 0xff000000 | shade(color, shade));
         }
         return png(image);
     }

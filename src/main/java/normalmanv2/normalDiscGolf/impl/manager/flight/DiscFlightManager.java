@@ -45,9 +45,17 @@ public final class DiscFlightManager {
     }
 
     public static void cleanupPlayer(UUID playerId) {
+        cleanupPlayer(playerId, false);
+    }
+
+    public static void cleanupPracticeFlight(UUID playerId) {
+        cleanupPlayer(playerId, true);
+    }
+
+    private static void cleanupPlayer(UUID playerId, boolean practiceOnly) {
         ACTIVE_FLIGHTS.entrySet()
                 .removeIf(entry -> {
-                    if (!entry.getValue().playerId().equals(playerId)) {
+                    if (!entry.getValue().playerId().equals(playerId) || practiceOnly && entry.getValue().roundId() != null) {
                         return false;
                     }
 

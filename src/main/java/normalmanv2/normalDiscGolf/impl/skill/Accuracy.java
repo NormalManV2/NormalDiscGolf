@@ -6,9 +6,4 @@ public class Accuracy extends Skill {
         super(level, maxLevel);
     }
 
-    @Override
-    protected void onLevelUp() {
-
-    }
-
 }

@@ -43,6 +43,9 @@ public final class NormalDiscGolfPlugin extends JavaPlugin {
     public void trackPracticeMeter(normalmanv2.normalDiscGolf.common.mechanic.ThrowMechanicImpl mechanic) {
         throwMechanicListener.track(mechanic);
     }
+    public normalmanv2.normalDiscGolf.common.mechanic.ThrowMechanicImpl activeMeter(java.util.UUID id) {
+        return throwMechanicListener == null ? null : throwMechanicListener.activeMeter(id);
+    }
 
     @Override
     public void onEnable() {
@@ -93,8 +96,8 @@ public final class NormalDiscGolfPlugin extends JavaPlugin {
     }
 
     private void registerCommands() {
-        new DiscGolfCommand("ndg", new String[]{"discGolf", "normalDiscGolf", "dg"}, "NormalDiscGolf gameplay commands", null);
-        new ThrowDiscCommand("throwdisc", new String[]{"tdisc"}, "Throw a disc in the active round", null, this);
+        new DiscGolfCommand().register(this, "ndg");
+        new ThrowDiscCommand(this).register(this, "throwdisc");
     }
 
     private void registerListeners() {

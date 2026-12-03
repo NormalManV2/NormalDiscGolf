@@ -21,7 +21,7 @@ import normalmanv2.normalDiscGolf.impl.disc.DiscStock;
 import normalmanv2.normalDiscGolf.impl.disc.DiscTrajectory;
 import normalmanv2.normalDiscGolf.impl.disc.ArcadeDisc;
 import normalmanv2.normalDiscGolf.impl.disc.ArcadeFlight;
-import normalmanv2.normalDiscGolf.impl.round.ArcadeRound;
+import normalmanv2.normalDiscGolf.impl.round.*;
 import normalmanv2.normalDiscGolf.impl.disc.GroundPhysics;
 import normalmanv2.normalDiscGolf.impl.disc.GroundPhysics.Impact;
 import normalmanv2.normalDiscGolf.impl.disc.GroundPhysics.Motion;
@@ -31,13 +31,6 @@ import normalmanv2.normalDiscGolf.impl.cosmetic.ScoreDecal;
 import normalmanv2.normalDiscGolf.api.disc.DiscType;
 import normalmanv2.normalDiscGolf.api.round.lifecycle.RoundResult;
 import normalmanv2.normalDiscGolf.impl.manager.round.queue.RoundQueueManager;
-import normalmanv2.normalDiscGolf.impl.round.RoundImpl;
-import normalmanv2.normalDiscGolf.impl.round.BestShotRound;
-import normalmanv2.normalDiscGolf.impl.round.WorstShotRound;
-import normalmanv2.normalDiscGolf.impl.round.OneDiscRound;
-import normalmanv2.normalDiscGolf.impl.round.EliminationRound;
-import normalmanv2.normalDiscGolf.impl.round.ClosestToPinRound;
-import normalmanv2.normalDiscGolf.impl.round.RoundFormat;
 import normalmanv2.normalDiscGolf.impl.team.TeamImpl;
 import org.bukkit.*;
 import org.bukkit.block.data.type.Light;
@@ -59,6 +52,13 @@ public final class ServerSmokeChecks extends JavaPlugin {
             Bukkit.getScheduler().runTask(this, this::prepareDiagnosticsFixture);
             return;
         }
+        if (Boolean.getBoolean("ndg.smoke.clubhouse-events")) {
+            Bukkit.getScheduler().runTask(this, () -> {
+                try { prepareClubhouseEvents(); }
+                catch (Exception failure) { throw new IllegalStateException("Could not prepare clubhouse event fixtures", failure); }
+            });
+            return;
+        }
         Bukkit.getScheduler().runTaskLater(this, () -> {
             try { verify(); getLogger().info("NDG_SMOKE_PASS"); }
             catch(Throwable failure) { getLogger().log(java.util.logging.Level.SEVERE,"NDG_SMOKE_FAIL",failure); }
@@ -67,6 +67,40 @@ public final class ServerSmokeChecks extends JavaPlugin {
                 Bukkit.getScheduler().runTaskLater(this, Bukkit::shutdown, 2);
             }
         }, 40);
+    }
+
+    private void prepareClubhouseEvents() throws Exception {
+        var manager = NDGManager.getInstance();
+        var date = java.time.LocalDate.of(2026, 12, 4);
+        var clock = java.time.Clock.fixed(date.atStartOfDay(java.time.ZoneOffset.UTC).toInstant(), java.time.ZoneOffset.UTC);
+        var plugin = NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class);
+        var tours = new normalmanv2.normalDiscGolf.impl.course.library.ClubhouseTours(
+                plugin.getDataFolder().toPath().resolve("course-library/clubhouse/tours"), clock);
+        // Drive the weekend boundary without changing the machine clock or runtime configuration.
+        var field = NDGManager.class.getDeclaredField("clubhouseTours");
+        field.setAccessible(true);
+        field.set(manager, tours);
+        var owner = UUID.nameUUIDFromBytes("OfflinePlayer:Club_A".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var lines = new ArrayList<String>();
+        for (int leg = 0; leg < 3; leg++) {
+            int holes = leg == 1 ? 2 : 1;
+            int width = leg == 2 ? 24 : 23;
+            var grid = new CourseGrid(width, 9, List.of(TileTypes.values()), holes, 41);
+            grid.generate(Division.JUNIOR);
+            var course = new CourseImpl(Division.JUNIOR, grid, "event-fixture");
+            var recipe = normalmanv2.normalDiscGolf.impl.course.library.SavedCourse.capture(course, RoundFormat.FFA);
+            var library = manager.getCourseLibrary();
+            library.save(owner, new normalmanv2.normalDiscGolf.impl.course.library.CourseLibraryEntry(recipe, "Tour Test " + (leg + 1)));
+            var code = library.share(owner, recipe.id()).orElseThrow();
+            library.pin(code);
+            var line = new StringJoiner(" ").add(code).add(recipe.id().toString());
+            for (int hole = 0; hole < holes; hole++) {
+                var target = course.basket(Bukkit.getWorlds().get(0), hole);
+                line.add(Double.toString(target.getX())).add(Double.toString(target.getY())).add(Double.toString(target.getZ()));
+            }
+            lines.add(line.toString());
+        }
+        Files.write(Path.of("clubhouse-events-fixture.txt"), lines);
     }
 
     private void prepareDiagnosticsFixture() {
@@ -185,7 +219,8 @@ public final class ServerSmokeChecks extends JavaPlugin {
                     check(texture != null, "pack contains texture: " + model.id());
                     try (var input = pack.getInputStream(texture)) {
                         var image = javax.imageio.ImageIO.read(input);
-                        check(image != null && image.getWidth() == 16 && image.getHeight() == 16, "valid disc texture");
+                        int size = part.equals("plate") ? 128 : 32;
+                        check(image != null && image.getWidth() == size && image.getHeight() == size, "valid disc texture");
                     }
                 }
             }
@@ -199,7 +234,7 @@ public final class ServerSmokeChecks extends JavaPlugin {
             }
             for(var entries=pack.entries();entries.hasMoreElements();) {
                 var entry=entries.nextElement();
-                if (entry.getName().endsWith(".png")) continue;
+                if (!entry.getName().endsWith(".json") && !entry.getName().endsWith(".mcmeta")) continue;
                 try(var reader=new java.io.InputStreamReader(pack.getInputStream(entry),java.nio.charset.StandardCharsets.UTF_8)) {
                     check(com.google.gson.JsonParser.parseReader(reader).isJsonObject(),"valid JSON: "+entry.getName());
                 }
@@ -413,7 +448,7 @@ public final class ServerSmokeChecks extends JavaPlugin {
         }
     }
     private void checkRules(RoundImpl round, World world, boolean doubles) {
-        round.setState(normalmanv2.normalDiscGolf.impl.round.RoundState.START);
+        round.setState(RoundState.START);
         for(var team:round.getTeams()) round.getRoundScoreCardManager().addScoreCard(team,new normalmanv2.normalDiscGolf.impl.player.score.ScoreCard());
         round.selectRandomTeamTurn();
         round.play().startHole();
@@ -476,7 +511,7 @@ public final class ServerSmokeChecks extends JavaPlugin {
             check((boolean) ready.invoke(queue, best) == (i == 1), "Best Shot waits for two full teams");
         }
         check(RoundFormat.of(best) == RoundFormat.BEST_SHOT, "Best Shot has a separate queue identity from alternate shot");
-        best.setState(normalmanv2.normalDiscGolf.impl.round.RoundState.START);
+        best.setState(RoundState.START);
         best.selectRandomTeamTurn();
         best.play().startHole();
         var firstTeam = best.play().currentTeam();
@@ -535,7 +570,7 @@ public final class ServerSmokeChecks extends JavaPlugin {
             worst.getRoundScoreCardManager().addScoreCard(pair, new normalmanv2.normalDiscGolf.impl.player.score.ScoreCard());
         }
         check(RoundFormat.of(worst) == RoundFormat.WORST_SHOT, "Worst Shot has a separate queue identity");
-        worst.setState(normalmanv2.normalDiscGolf.impl.round.RoundState.START);
+        worst.setState(RoundState.START);
         worst.selectRandomTeamTurn();
         worst.play().startHole();
         var first = worst.play().currentTeam();
@@ -573,7 +608,7 @@ public final class ServerSmokeChecks extends JavaPlugin {
         check(RoundFormat.of(oneDisc) == RoundFormat.ONE_DISC && RoundFormat.parse("ONE_DISC") == RoundFormat.ONE_DISC,
                 "One Disc has a separate queue identity");
         check(!oneDisc.play().lockDisc(first, DiscModel.STARTER_DRIVER), "the choice requires an active round");
-        oneDisc.setState(normalmanv2.normalDiscGolf.impl.round.RoundState.START);
+        oneDisc.setState(RoundState.START);
         oneDisc.selectRandomTeamTurn();
         oneDisc.play().startHole();
         var team = oneDisc.play().currentTeam();
@@ -696,7 +731,7 @@ public final class ServerSmokeChecks extends JavaPlugin {
         for (UUID id : List.of(first, second))
             arcade.addTeam(new normalmanv2.normalDiscGolf.impl.team.TeamImpl(id, 1));
         check(!arcade.spend(first, ArcadeDisc.PHANTOM), "a queued arcade round spends no charges");
-        arcade.setState(normalmanv2.normalDiscGolf.impl.round.RoundState.START);
+        arcade.setState(RoundState.START);
         check(arcade.spend(first, ArcadeDisc.PHANTOM) && !arcade.spend(first, ArcadeDisc.PHANTOM)
                 && arcade.remaining(second, ArcadeDisc.PHANTOM) == 1, "charges are capped independently per player");
         arcade.refund(first, ArcadeDisc.PHANTOM);
@@ -742,7 +777,7 @@ public final class ServerSmokeChecks extends JavaPlugin {
             race.addTeam(team);
             race.getRoundScoreCardManager().addScoreCard(team, new normalmanv2.normalDiscGolf.impl.player.score.ScoreCard());
         }
-        race.setState(normalmanv2.normalDiscGolf.impl.round.RoundState.START);
+        race.setState(RoundState.START);
         race.selectRandomTeamTurn();
         race.play().startHole();
         var basket = race.getCourse().basket(world, 0);
@@ -998,7 +1033,7 @@ public final class ServerSmokeChecks extends JavaPlugin {
             round.getScoreCardByTeam(team).trackStroke();
             round.play().resolve(player,round.getCourse().basket(world,round.getCurrentHole()),true);
         }
-        check(round.getState()==normalmanv2.normalDiscGolf.impl.round.RoundState.END,"final hole reaches END");
+        check(round.getState()== RoundState.END,"final hole reaches END");
         for(var card:round.getScoreCards().values()) check(card.getHoleScores().size()==round.getCourse().holes(),"every team completed every hole");
     }
 

@@ -1,5 +1,7 @@
 package normalmanv2.normalDiscGolf.impl.round;
 
+import normalmanv2.normalDiscGolf.NormalDiscGolfPlugin;
+import normalmanv2.normalDiscGolf.impl.listener.RoundPlayerListener;
 import normalmanv2.normalDiscGolf.impl.resourcepack.MenuSkin;
 import normalmanv2.normalDiscGolf.impl.resourcepack.RoundHudSkin;
 import org.bukkit.Bukkit;
@@ -62,7 +64,9 @@ public final class RoundHud {
     public void update(long seconds) {
         var play = round.play();
         UUID active = play.thrower(play.currentTeam());
-        Player thrower = active == null ? null : Bukkit.getPlayer(active);
+        String thrower = play.playerName(active);
+        String reconnecting = play.reconnectStatus();
+        String next = play.playerName(play.nextThrowerAfterReplay());
         MatchPlayRound match = round instanceof MatchPlayRound mode ? mode : null;
         EliminationRound elimination = round instanceof EliminationRound mode ? mode : null;
         AceRaceRound aceRace = round instanceof AceRaceRound mode ? mode : null;
@@ -114,31 +118,50 @@ public final class RoundHud {
                             : aceRace != null ? "§6Aces: " + card.getHoledOutCount()
                             : elimination != null ? "§6" + elimination.stageLine()
                             : match == null ? "§fScore: " + (card == null ? 0 : card.getTotalScore()) : "§6" + match.scoreLine(),
-                    "§eTurn: " + (choosing != null ? "Choosing a lie" : thrower == null ? "Waiting" : thrower.getName()),
-                    play.inFlight() ? "§bDisc in flight" : (textured ? "§fTime: " : "§7Time: ") + seconds + "s",
+                    "§e" + (choosing != null ? "Turn: Choosing a lie" : next != null ? "Next throw: " + next
+                            : thrower == null ? "Turn: Waiting" : "Up now: " + thrower),
+                    play.inFlight() ? "§bDisc in flight" : reconnecting != null ? "§6" + reconnecting
+                            : (textured ? "§fTime: " : "§7Time: ") + seconds + "s",
                     textured ? (match == null ? "§aStandings" : "§aHole wins")
                             : (match == null ? "§8──── Standings ────" : "§8──── Hole wins ────")));
             for (String line : standings) lines.add(textured ? "§f" + ChatColor.stripColor(line) : line);
             sidebar.update(lines, title, textured);
-            var drawn = play.rouletteDisc(id);
             String preview = RoundPresentation.previewGuidance(player);
             String hint = preview != null ? preview
                     : play.spectating().viewing(id) ? "§eSneak or use /ndg skip to exit the camera"
-                    : play.spectating().replaying() ? "§bInstant replay • Next turn shortly"
+                    : play.spectating().replaying() ? "§bInstant replay" + (next == null ? "" : " • Next throw: " + next)
                     : play.inFlight() ? "§bDisc in flight"
                     : single != null && single.hasFinishedHole(team) ? "§7Attempt complete • Waiting for the next hole"
-                    : single != null && id.equals(active) && !play.inFlight() ? "§eYour one throw • Right-click to aim"
                     : elimination != null && elimination.isSafe(team) ? "§aSafe this hole §7• Waiting for the shootout"
-                    : choosing != null ? (team == choosing ? "§eChoose a lie • /ndg lie 1 or /ndg lie 2" : "§7Opponents are choosing a lie")
+                    : choosing != null ? (team == choosing ? "§eChoose a lie • /ndg lie 1 or /ndg lie 2"
+                            : reconnecting == null ? "§7Opponents are choosing a lie" : "§6" + reconnecting)
+                    : reconnecting != null ? "§6" + reconnecting
                     : id.equals(active) && play.usesOneDisc() && play.lockedDisc(id) == null
                         ? "§aYour turn • Choose your one disc in /ndg bag"
-                    : drawn != null && !play.inFlight() ? "§d" + drawn.displayName() + " §7• §aRight-click to aim"
-                    : id.equals(active) && play.mandatoryPending(team) ? "§6Clear the gold gate §7• Right-click to aim"
-                    : id.equals(active) ? "§aYour turn • Choose a disc and right-click • Swap hands to change technique"
-                    : "§7Waiting for " + (thrower == null ? "next turn" : thrower.getName());
+                    : id.equals(active) ? shotHint(player, textured)
+                    : thrower == null ? "§7Waiting for next turn" : "§eUp now: " + thrower;
             player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR, new net.md_5.bungee.api.chat.TextComponent(hint));
         }
     }
+
+    private String shotHint(Player player, boolean textured) {
+        UUID id = player.getUniqueId();
+        var play = round.play();
+        var meter = NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class).activeMeter(id);
+        if (meter != null && meter.getRound() == round) return meter.aimHint(textured);
+        boolean mandatory = play.mandatoryPending(play.currentTeam());
+        String route = mandatory ? "  §6Clear the gold gate" : "";
+        var disc = RoundPlayerListener.heldDisc(player.getInventory().getItemInMainHand());
+        if (disc == null) return "§aYour turn  §7Select a disc from the hotbar" + route;
+        String angle = play.setup(id).angle().label();
+        float yaw = player.getLocation().getYaw();
+        String wind = textured ? play.wind().hudDirection(yaw) : play.wind().relativeDirection(yaw);
+        return RoundHudSkin.DISC.label("§f" + disc.displayName(), textured) + "  "
+                + RoundHudSkin.ANGLE.label("§e" + angle, textured) + "  "
+                + RoundHudSkin.WIND.label("§bWind: " + wind, textured)
+                + (mandatory ? route : "  §aRight-click to aim");
+    }
+
     public void remove(UUID id) {
         Sidebar sidebar = boards.remove(id);
         Player player = Bukkit.getPlayer(id);

@@ -1,5 +1,8 @@
 package normalmanv2.normalDiscGolf.impl.player.profile;
 
+import normalmanv2.normalDiscGolf.impl.clubhouse.PuttingLadder;
+import normalmanv2.normalDiscGolf.impl.clubhouse.RangeTargetChallenge;
+
 import normalmanv2.normalDiscGolf.NormalDiscGolfPlugin;
 import normalmanv2.normalDiscGolf.api.disc.DiscType;
 import normalmanv2.normalDiscGolf.common.division.Division;
@@ -135,6 +138,12 @@ public class PlayerProfileStore {
         data.setClubhouse(loadClubhouse(configuration));
         // Profiles that predate the lesson can replay it from the guide.
         data.setPuttingLessonDismissed(configuration.getBoolean("clubhouse.putting-lesson-dismissed", true));
+        Object ladderBest = configuration.get("clubhouse.putting-ladder-best");
+        if (ladderBest instanceof Integer baskets && baskets >= 0 && baskets <= PuttingLadder.PUTTS)
+            data.setPuttingLadderBest(baskets);
+        Object rangeBest = configuration.get("clubhouse.range-target-best");
+        if (rangeBest instanceof Integer points && points >= 0 && points <= RangeTargetChallenge.MAX_SCORE)
+            data.setRangeTargetBest(points);
         var receipts = new HashSet<>(configuration.getStringList("competition-rewards"));
         receipts.addAll(configuration.getStringList("tournament-rewards"));
         data.setCompetitionRewards(receipts);
@@ -162,6 +171,8 @@ public class PlayerProfileStore {
         configuration.set("score-decals.equipped", decals.equipped().id());
         saveClubhouse(configuration, playerData.getClubhouse());
         configuration.set("clubhouse.putting-lesson-dismissed", playerData.isPuttingLessonDismissed());
+        configuration.set("clubhouse.putting-ladder-best", playerData.getPuttingLadderBest());
+        configuration.set("clubhouse.range-target-best", playerData.getRangeTargetBest());
         configuration.set("competition-rewards", playerData.getCompetitionRewards().stream().sorted().toList());
 
         try {

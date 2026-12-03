@@ -10,6 +10,7 @@ import org.bukkit.World;
 import org.bukkit.block.Sign;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.Player;
 import org.bukkit.inventory.meta.ItemMeta;
 
 import java.lang.reflect.InvocationTargetException;
@@ -20,6 +21,7 @@ import java.util.function.Consumer;
 
 public final class BukkitCompatibility {
     public static final Particle DUST = particle("DUST", "REDSTONE");
+    public static final Particle BLOCK_PARTICLE = particle("BLOCK", "BLOCK_CRACK");
     public static final Particle FIREWORK = particle("FIREWORK", "FIREWORKS_SPARK");
     public static final Particle HAPPY_VILLAGER = particle("HAPPY_VILLAGER", "VILLAGER_HAPPY");
     public static final Material SHORT_GRASS = material("SHORT_GRASS", "GRASS");
@@ -30,6 +32,8 @@ public final class BukkitCompatibility {
     private static final Method WAX_GETTER = find(Sign.class, "isWaxed");
     private static final Method WAX_SETTER = find(Sign.class, "setWaxed", boolean.class);
     private static final Method TELEPORT_DURATION = find(Display.class, "setTeleportDuration", int.class);
+    private static final Method FORCE_PARTICLE = find(Player.class, "spawnParticle", Particle.class,
+            Location.class, int.class, double.class, double.class, double.class, double.class, Object.class, boolean.class);
     private static final Method LEVEL_DIRECTORY = find(Server.class, "getLevelDirectory");
     private static final Method SPAWN = spawnMethod();
 
@@ -41,6 +45,14 @@ public final class BukkitCompatibility {
     public static boolean needsWax(Sign sign) { return Boolean.FALSE.equals(invoke(WAX_GETTER, sign)); }
     public static void setWaxed(Sign sign, boolean waxed) { invoke(WAX_SETTER, sign, waxed); }
     public static void teleportDuration(Display display, int ticks) { invoke(TELEPORT_DURATION, display, ticks); }
+
+    public static void previewDust(Player player, Location point, Particle.DustOptions color) {
+        if (FORCE_PARTICLE != null) {
+            invoke(FORCE_PARTICLE, player, DUST, point, 1, 0d, 0d, 0d, 0d, color, true);
+        } else {
+            player.spawnParticle(DUST, point, 1, 0, 0, 0, 0, color);
+        }
+    }
 
     public static Path generatedWorldDirectory(String name) {
         Path level = (Path) invoke(LEVEL_DIRECTORY, Bukkit.getServer());
@@ -65,7 +77,6 @@ public final class BukkitCompatibility {
     private static Method spawnMethod() {
         var modern = find(World.class, "spawn", Location.class, Class.class, Consumer.class);
         if (modern != null) return modern;
-        // Bukkit 1.19.4 uses its own Consumer interface for the pre-spawn initializer.
         try {
             var legacy = Class.forName("org.bukkit.util.Consumer", false, World.class.getClassLoader());
             return World.class.getMethod("spawn", Location.class, Class.class, legacy);

@@ -19,11 +19,8 @@ import org.bukkit.block.BlockFace;
 import org.bukkit.entity.*;
 import org.bukkit.inventory.MainHand;
 import org.bukkit.scheduler.*;
-import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
 import org.bukkit.util.BoundingBox;
-import org.joml.Quaternionf;
-import org.joml.Vector3f;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiFunction;
@@ -43,52 +40,26 @@ public final class DiscFlightEngine {
                 * control * mechanic.spreadMultiplier() * (2 * Math.random() - 1);
         DiscTrajectory trajectory = trajectory(player, skills, mechanic, round, yaw, false);
         boolean night = round.play().courseEvents().current() == CourseEvent.NIGHT_GOLF;
+        var special = mechanic.arcadeDisc();
+        var model = special == null ? DiscItems.findModel(disc.getType(), disc.getName()) : special.model();
         ItemDisplay display = BukkitCompatibility.spawn(trajectory.location(), ItemDisplay.class, item -> {
-            var special = mechanic.arcadeDisc();
-            item.setItemStack(special == null ? DiscItems.flightItem(disc.getType(), disc.getName(), player, night)
+            item.setItemStack(special == null ? DiscItems.flightItem(model, player, night)
                     : DiscItems.arcadeFlightItem(special, player, night));
-            item.setBillboard(Display.Billboard.CENTER);
             item.setCustomName(ChatColor.translateAlternateColorCodes('&', disc.getName()));
             item.setCustomNameVisible(true);
             item.setPersistent(false);
         });
         int bank = mechanic.releaseAngle().signedBank(mechanic.getThrowTechnique().equals("forehand"));
-        start(disc, player, display, mechanic.getThrowTechnique(), round, trajectory, stance, bank);
+        start(player, display, mechanic.getThrowTechnique(), round, trajectory, stance, bank, model);
     }
 
-    public static void preview(Player player, PlayerSkills skills, ThrowMechanicImpl mechanic, RoundImpl round) {
-        DiscTrajectory trajectory = trajectory(player, skills, mechanic, round, 0, true);
-        drawPreview(player, mechanic, trajectory);
+    public static void preview(Player player, ThrowMechanicImpl mechanic, RoundImpl round, FlightPreview preview) {
+        preview.draw(player, trajectory(player, mechanic.effectiveSkills(), mechanic, round, 0, true), mechanic.isPutting());
     }
 
-    public static void previewPractice(Player player, ThrowMechanicImpl mechanic, Location tee, Location basket, BoundingBox area) {
-        drawPreview(player, mechanic, practiceTrajectory(player, mechanic, tee, basket, area, 0));
-    }
-
-    private static void drawPreview(Player player, ThrowMechanicImpl mechanic, DiscTrajectory trajectory) {
-        Location origin = trajectory.location();
-        Stance stance = mechanic.stance();
-        Color color = switch (stance) {
-            case PUTT -> Color.LIME;
-            case FLEX -> Color.YELLOW;
-            case TOMAHAWK -> Color.FUCHSIA;
-            case THUMBER -> Color.fromRGB(0xae7aff);
-            default -> Color.AQUA;
-        };
-        var dust = new Particle.DustOptions(color, .65f);
-        var groundDust = new Particle.DustOptions(Color.ORANGE, .8f);
-        // Sample longer arcs less often so there are still only a few particles per update.
-        int maxTicks = stance.isTrickShot() ? 48 : 24;
-        int interval = stance.isTrickShot() ? 3 : 2;
-        double range = stance.isTrickShot() ? 42 : 18;
-        for (int tick = 1; tick <= maxTicks; tick++) {
-            DiscTrajectory.Step step = trajectory.advance();
-            if (step.location().distanceSquared(origin) > range * range) break;
-            boolean contact = step.impact() != GroundPhysics.Impact.NONE || step.motion() != GroundPhysics.Motion.AIR;
-            if (tick % interval == 0 || step.impact() != GroundPhysics.Impact.NONE || step.finished())
-                player.spawnParticle(BukkitCompatibility.DUST, step.location(), 1, 0, 0, 0, 0, contact ? groundDust : dust);
-            if (step.finished()) break;
-        }
+    public static void previewPractice(Player player, ThrowMechanicImpl mechanic, Location tee, Location basket,
+                                       BoundingBox area, FlightPreview preview) {
+        preview.draw(player, practiceTrajectory(player, mechanic, tee, basket, area, 0), mechanic.isPutting());
     }
 
     private static DiscTrajectory trajectory(Player player, PlayerSkills skills, ThrowMechanicImpl mechanic,
@@ -169,7 +140,7 @@ public final class DiscFlightEngine {
         };
     }
 
-    public record PracticeResult(boolean goal, double distance, List<Location> path) {}
+    public record PracticeResult(boolean goal, boolean hazard, double distance, List<Location> path) {}
 
     public static void launchPractice(Player player, ThrowMechanicImpl mechanic, Location tee, Location basket, BoundingBox area,
                                       DiscFollowCamera camera, BooleanSupplier active, Consumer<PracticeResult> result) {
@@ -181,24 +152,30 @@ public final class DiscFlightEngine {
         path.add(origin);
         var plugin = NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class);
         var disc = mechanic.getDisc();
+        var model = DiscItems.findModel(disc.getType(), disc.getName());
         ItemDisplay display = BukkitCompatibility.spawn(trajectory.location(), ItemDisplay.class, item -> {
-            item.setItemStack(DiscItems.discItem(disc.getType(), disc.getName(), player, true));
-            item.setBillboard(Display.Billboard.CENTER);
+            item.setItemStack(DiscItems.flightItem(model, player, false));
             item.setPersistent(false);
         });
+        var renderer = new DiscRenderer(display, model, false, plugin.getConfig());
+        String technique = mechanic.getThrowTechnique();
+        int bank = mechanic.releaseAngle().signedBank(technique.equals("forehand"));
+        int spin = spinDirection(player, technique);
+        renderer.begin(player.getEyeLocation().getYaw(), bank, mechanic.stance(), spin);
         var flight = new BukkitRunnable() {
             private BukkitTask task;
 
             @Override public void run() {
                 if (!active.getAsBoolean()) { finish(null); return; }
                 DiscTrajectory.Step step;
+                Location previous = renderer.frame().position();
                 try {
                     step = trajectory.advance();
                     Location next = step.location();
                     path.add(next);
-                    display.teleport(next);
+                    renderer.advance(step, bank, spin, mechanic.stance());
                     if (camera != null && camera.hasViewers()) camera.move(next);
-                    next.getWorld().spawnParticle(Particle.END_ROD, next, 1, 0, 0, 0, 0);
+                    DiscImpactEffects.contact(player, previous, step, true);
                 } catch (RuntimeException failure) {
                     plugin.getLogger().log(java.util.logging.Level.WARNING, "Practice flight failed", failure);
                     finish(null);
@@ -208,7 +185,7 @@ public final class DiscFlightEngine {
                     double distance = ThrowFeedback.distance(origin, step.goal() ? basket : step.location());
                     String result = step.goal() ? "Basket" : step.hazard() ? "Practice boundary" : "Practice throw complete";
                     ThrowFeedback.send(player, mechanic.releaseQuality(), distance, result + " • Play again from the tee");
-                    finish(new PracticeResult(step.goal(), distance, List.copyOf(path)));
+                    finish(new PracticeResult(step.goal(), step.hazard(), distance, List.copyOf(path)));
                 }
             }
 
@@ -249,7 +226,8 @@ public final class DiscFlightEngine {
         var trajectory = new DiscTrajectory(display.getLocation(), initial, maxTicks, collision(round, false, null),
                 (velocity, tick) -> physics.applyPhysics(disc, velocity, tick, maxTicks, facing, drag, turn, fade),
                 new GroundPhysics(false, 0, 0));
-        start(disc, player, display, technique, round, trajectory, Stance.NORMAL, 0);
+        start(player, display, technique, round, trajectory, Stance.NORMAL, 0,
+                DiscItems.findModel(disc.getType(), disc.getName()));
     }
 
     private static RoundImpl activeShot(Player player) {
@@ -258,57 +236,42 @@ public final class DiscFlightEngine {
         throw new IllegalStateException("No active shot");
     }
 
-    private static void start(DiscImpl disc, Player player, ItemDisplay display, String technique,
-                              RoundImpl round, DiscTrajectory trajectory, Stance stance, int releaseBank) {
-        boolean styled = DiscItems.hasShaderFlightModel(display.getItemStack());
-        if (styled) {
-            display.setBillboard(Display.Billboard.FIXED);
-            display.setCustomNameVisible(false);
-            display.setInterpolationDelay(0);
-            display.setInterpolationDuration(1);
-            BukkitCompatibility.teleportDuration(display, 1);
-        }
-        if (round.play().courseEvents().current() == CourseEvent.NIGHT_GOLF) {
-            int light = styled ? 5 : 15;
-            display.setBrightness(new Display.Brightness(light, light));
-            if (!styled) {
-                display.setGlowColorOverride(Color.AQUA);
-                display.setGlowing(true);
-            }
-        }
+    private static void start(Player player, ItemDisplay display, String technique, RoundImpl round,
+                              DiscTrajectory trajectory, Stance stance, int releaseBank, DiscModel model) {
         var plugin = NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class);
+        boolean night = round.play().courseEvents().current() == CourseEvent.NIGHT_GOLF;
+        var renderer = new DiscRenderer(display, model, night, plugin.getConfig());
+        int spin = spinDirection(player, technique);
+        renderer.begin(player.getEyeLocation().getYaw(), releaseBank, stance, spin);
         var shot = round.play().shot();
         Location start = trajectory.location();
         round.play().trackGate(player.getEyeLocation(), start);
         BukkitTask[] taskRef = new BukkitTask[1];
         BukkitRunnable flight = new BukkitRunnable() {
             private Location previous = start;
-            private float visualHeading = player.getEyeLocation().getYaw();
-            private int visualTick;
-            private float visualSpin;
-            private final int spinDirection = technique.equals("forehand") == (player.getMainHand() == MainHand.RIGHT) ? -1 : 1;
 
             public void run() {
-                if (round.isOver() || round.play().shot() != shot || !player.isOnline()) {
+                if (round.isOver() || round.play().shot() != shot) {
                     round.play().spectating().abortFlight();
                     finish();
                     return;
                 }
                 try {
+                    Player current = Bukkit.getPlayer(shot.player());
+                    Player thrower = current == null ? player : current;
                     DiscTrajectory.Step step = trajectory.advance();
                     Location next = step.location();
                     boolean missedGate = round.play().trackGate(previous, next);
-                    if (styled) animateDisc(display, step);
-                    else display.teleport(next);
-                    previous = next;
-                    round.play().spectating().flightFrame(next);
-                    if (!styled) display.getWorld().spawnParticle(Particle.END_ROD, next, 1, 0, 0, 0, 0);
+                    var frame = renderer.advance(step, releaseBank, spin, stance);
+                    round.play().spectating().flightFrame(frame);
                     ArcadeDisc ability = trajectory.arcadeEffect();
-                    if (ability != null) playArcadeEffect(player, next, ability);
-                    playContactEffect(player, step);
+                    if (ability != null) playArcadeEffect(thrower, next, ability);
+                    boolean legalLanding = step.finished() && !missedGate && !round.getCourse().tileAt(next).isHazard();
+                    DiscImpactEffects.contact(thrower, previous, step, legalLanding);
+                    previous = next;
                     if (step.finished() || missedGate) {
                         finish();
-                        round.play().resolve(player, step, disc.getType(), technique, stance);
+                        round.play().resolve(thrower, step, model.type(), technique, stance);
                     }
                 } catch (RuntimeException exception) {
                     finish();
@@ -318,33 +281,16 @@ public final class DiscFlightEngine {
                 }
             }
 
-            private void animateDisc(ItemDisplay item, DiscTrajectory.Step step) {
-                Location position = step.location().clone();
-                Vector motion = position.toVector().subtract(previous.toVector());
-                if (motion.lengthSquared() > .0001) position.setDirection(motion);
-                else position.setYaw(visualHeading);
-                float heading = position.getYaw();
-                double turn = visualTick == 0 ? 0 : Math.IEEEremainder(heading - visualHeading, 360);
-                visualHeading = heading;
-                boolean airborne = step.motion() == GroundPhysics.Motion.AIR;
-                double bank = airborne ? releaseBank * 24 * Math.max(0, 1 - visualTick / 36.0) + turn * 4 : 0;
-                double pitch = airborne ? Math.max(-13, Math.min(13, position.getPitch() * .35)) : 0;
-                visualSpin += spinDirection * (airborne ? .68f : .2f);
-                Quaternionf tilt = new Quaternionf().rotateX((float) Math.toRadians(pitch))
-                        .rotateZ((float) Math.toRadians(Math.max(-36, Math.min(36, bank))));
-                item.setInterpolationDelay(0);
-                item.setTransformation(new Transformation(new Vector3f(), tilt, new Vector3f(.87f),
-                        new Quaternionf().rotationY(visualSpin)));
-                position.setPitch(0);
-                item.teleport(position);
-                visualTick++;
-            }
             private void finish() { DiscFlightManager.completeFlight(taskRef[0], plugin, 0); }
         };
         BukkitTask task = flight.runTaskTimer(plugin, 1, 1);
         taskRef[0] = task;
         DiscFlightManager.registerFlight(task, player.getUniqueId(), round, display);
-        round.play().spectating().beginFlight(player, display);
+        round.play().spectating().beginFlight(player, display, renderer.frame(), model, night);
+    }
+
+    private static int spinDirection(Player player, String technique) {
+        return technique.equals("forehand") == (player.getMainHand() == MainHand.RIGHT) ? -1 : 1;
     }
 
     private static void playArcadeEffect(Player player, Location at, ArcadeDisc disc) {
@@ -368,27 +314,4 @@ public final class DiscFlightEngine {
         }
     }
 
-    private static void playContactEffect(Player player, DiscTrajectory.Step step) {
-        Location location = step.location();
-        World world = location.getWorld();
-        switch (step.impact()) {
-            case SKIP -> {
-                world.spawnParticle(Particle.CRIT, location, 7, .13, .06, .13, .025);
-                world.playSound(location, Sound.BLOCK_STONE_HIT, SoundCategory.PLAYERS, .5f, 1.6f);
-                player.sendMessage(ChatColor.GRAY + "Ground skip");
-            }
-            case SLIDE -> world.spawnParticle(Particle.CLOUD, location, 4, .1, .035, .1, .015);
-            case TREE_KICK -> {
-                world.spawnParticle(Particle.CRIT, location, 9, .12, .12, .12, .025);
-                world.playSound(location, Sound.BLOCK_WOOD_HIT, SoundCategory.PLAYERS, .6f, 1.35f);
-                player.sendMessage(ChatColor.GRAY + "Tree kick");
-            }
-            case ROLL -> {
-                world.spawnParticle(Particle.CLOUD, location, 7, .14, .04, .14, .02);
-                world.playSound(location, Sound.BLOCK_GRASS_STEP, SoundCategory.PLAYERS, .65f, 1.5f);
-                player.sendMessage(ChatColor.GRAY + "Disc is rolling");
-            }
-            case NONE -> {}
-        }
-    }
 }

@@ -98,7 +98,7 @@ public final class GroundPhysics {
         return Math.hypot(velocity.getX(), velocity.getZ());
     }
 
-    private static boolean isTrunk(Material material) {
+    static boolean isTrunk(Material material) {
         String name = material.name();
         return name.endsWith("_LOG") || name.endsWith("_WOOD") || name.endsWith("_STEM") || name.endsWith("_HYPHAE");
     }

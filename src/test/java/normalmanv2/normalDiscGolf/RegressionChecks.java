@@ -80,12 +80,14 @@ public final class RegressionChecks {
         for(int hole=1;hole<18;hole++) card.recordHoleScore(hole,3,3);
         check(card.getHoleScores().size()==18 && card.getTotalStrokes()==54,"full round scoring");
         checkClubhouse();
+        checkRangeTargetScoring();
         checkShotSetup();
         checkStandardDriverFlight();
         checkTrickShots();
         checkMatchPlay();
         checkAceRaceCourses();
         checkCourseProfiles();
+        checkCourseDistanceScaling();
         checkAdminSettings();
         checkDataBackups();
         checkSelectableCourseProfiles();
@@ -205,6 +207,16 @@ public final class RegressionChecks {
         }
         check(previous.toVector().distance(new org.bukkit.util.Vector(64,65,32))>15,"camera stops before basket");
         System.out.println("PASS: scoring, flight, Parkland fixtures, six terrain profiles, seeded variation, and course configuration.");
+    }
+
+    private static void checkRangeTargetScoring() {
+        var ranges = List.of(0.0, 2.0, 2.01, 5.0, 5.01, 9.0, 9.01);
+        var expected = List.of(5, 5, 3, 3, 1, 1, 0);
+        for (int i = 0; i < ranges.size(); i++)
+            check(normalmanv2.normalDiscGolf.impl.clubhouse.RangeTargetChallenge.points(ranges.get(i), false) == expected.get(i),
+                    "range target ring boundaries");
+        check(normalmanv2.normalDiscGolf.impl.clubhouse.RangeTargetChallenge.points(0, true) == 0,
+                "range target fault cannot score");
     }
     private static void check(boolean condition,String name) { if(!condition) throw new AssertionError(name); }
 
@@ -356,6 +368,7 @@ public final class RegressionChecks {
                     "a lower score selects a new recording without reusing the old paths");
             config.set("daily-course.holes", 1);
             config.set("course.terrain", "desert");
+            config.set("course.distance-scale", 0.75);
             var restarted = new DailyCompetition(fileDirectory, () -> config, clock);
             check(restarted.today().equals(attempts), "restarting with changed configuration preserves the in-progress day's board");
             check(restarted.ghost(restarted.today(), first).equals(improved) && restarted.ghost(restarted.today(), second) == null,
@@ -363,6 +376,10 @@ public final class RegressionChecks {
             var tomorrow = new DailyCompetition(fileDirectory, () -> config, java.time.Clock.offset(clock, java.time.Duration.ofSeconds(1)));
             check(tomorrow.today().course().date().equals(day.plusDays(1)) && tomorrow.today().course().seed() != definition.seed()
                     && tomorrow.today().course().holes() == 1 && tomorrow.today().entries().isEmpty(), "UTC midnight starts a new seed and board");
+            config.set("course.distance-scale", 1.25);
+            check(new DailyCompetition(fileDirectory, () -> config,
+                    java.time.Clock.offset(clock, java.time.Duration.ofSeconds(1))).today().course().generation().distanceScale() == 0.75,
+                    "the Daily Course keeps the applied distance scale after a restart");
             check(tomorrow.ghost(tomorrow.today(), first) == null && tomorrow.ghost(tomorrow.board(day), first).equals(improved),
                     "ghosts remain on their original UTC course across midnight");
             var themed = new DailyCourse(tomorrow.today().course(), Division.JUNIOR, "themed");
@@ -582,6 +599,20 @@ public final class RegressionChecks {
                 }
             }
             check(SavedCourse.capture(replay, saved.replayFormat()).id().equals(course.id()), "replaying preserves save identity");
+
+            var scaledSettings = new CourseGenerationSettings(settings.terrain(), settings.elevation(),
+                    settings.fairwayWidth(), settings.obstacleDensity(), settings.hazardDensity(), settings.archetypes(), 0.75);
+            var scaledGrid = themed(scaledSettings, course.holes(), course.seed(), course.layout());
+            var scaled = SavedCourse.capture(new CourseImpl(Division.JUNIOR, scaledGrid, "shorter-world"), saved.replayFormat());
+            check(!scaled.layoutId().equals(saved.layoutId()) && afterRevocation.save(owner, scaled),
+                    "changing the distance scale gives the layout its own records");
+            String scaledCode = afterRevocation.share(owner, scaled.id()).orElseThrow();
+            var scaledCopy = new FileCourseLibraryStore(directory, logger).resolveShare(scaledCode).orElseThrow().course();
+            var scaledReplay = scaledCopy.instantiate(Division.JUNIOR, "shorter-replay");
+            scaledReplay.grid().generate(Division.JUNIOR);
+            check(scaledCopy.equals(scaled) && scaledReplay.teeLocations().equals(scaledGrid.getTeePoints())
+                            && scaledReplay.holeLocations().equals(scaledGrid.getHolePoints()),
+                    "a shared scaled layout reproduces its exact anchors after a restart");
         } finally {
             try (var paths = java.nio.file.Files.walk(directory)) {
                 for (var path : paths.sorted(Comparator.reverseOrder()).toList()) java.nio.file.Files.deleteIfExists(path);
@@ -786,6 +817,13 @@ public final class RegressionChecks {
             check(schema.parse("course.profiles.pilot.terrains.mountain.elevation", "16").equals(16)
                     && schema.parse("course.profiles.pilot.terrains.mountain.hazard-density", "0.2").equals(0.2),
                     "dynamic terrains use the same ranges as bundled terrain overrides");
+            check(schema.parse("course.profiles.pilot.terrains.sky.distance-scale", "0.8").equals(0.8)
+                            && schema.parse("course.profiles.pilot.fairway-width", "22").equals(22)
+                            && schema.parse("course.profiles.pilot.mandatory-routes", "false").equals(false)
+                            && schema.parse("course.profiles.pilot.label", "Sky Short Tees").equals("Sky Short Tees"),
+                    "generation controls and display text can be configured with admin commands");
+            expectRejected(() -> schema.parse("course.profiles.pilot.distance-scale", "1.5"),
+                    "distance scaling rejects multipliers outside safe bounds");
             check(schema.parse("course-events.sequence", "[fog, clear]").equals(List.of("fog", "clear"))
                     && schema.parse("weekly-tournament.prizes", "100, 0").equals(List.of(100, 0)),
                     "typed lists are parsed without YAML guessing");
@@ -799,6 +837,17 @@ public final class RegressionChecks {
             candidate.set("weekly-tournament.max-players", 4);
             candidate.set("resource-pack.required", true);
             check(schema.check(candidate).errors().size() == 3, "validation catches invalid profile, capacity and pack setup");
+            check(schema.check(candidate).errors().stream().anyMatch(error -> error.contains("Preset missing is missing")),
+                    "validation identifies the missing default preset");
+            var wizard = new normalmanv2.normalDiscGolf.impl.admin.SetupWizard(null, null);
+            candidate.set("course.holes", 9);
+            candidate.set("course.terrain", "woodland");
+            var fallback = wizard.choices(candidate);
+            check(fallback.missingProfile() && fallback.holes() == 9 && fallback.terrain().equals("woodland"),
+                    "setup stays available and shows base defaults when the configured preset is missing");
+            candidate.set("course.profiles.missing.holes", 6);
+            check(!wizard.choices(candidate).missingProfile() && wizard.choices(candidate).holes() == 6,
+                    "setup uses a valid preset when it is restored");
         }
     }
 
@@ -828,10 +877,57 @@ public final class RegressionChecks {
         config.set("course.profiles.sky-event.terrains.sky.archetypes", List.of("island-green"));
         check(CourseGenerationSettings.read(config, CourseTerrain.SKY).archetypes().equals(List.of(HoleArchetype.ISLAND_GREEN)),
                 "the terrain-specific profile archetypes take precedence");
+        config.set("course.distance-scale", 0.85);
+        config.set("course.terrains.sky.distance-scale", 1.25);
+        config.set("course.profiles.sky-event.distance-scale", 0.75);
+        config.set("course.profiles.sky-event.elevation", 9);
+        config.set("course.profiles.sky-event.label", "Sky Short Tees");
+        config.set("course.profiles.sky-event.description", "Compact carries");
+        config.set("course.profiles.sky-event.mandatory-routes", false);
+        var preset = CourseGenerationProfile.selectable(config, "sky-event");
+        check(preset.settings(CourseTerrain.SKY).distanceScale() == 0.75
+                        && preset.settings(CourseTerrain.SKY).elevation() == 9
+                        && preset.label().equals("Sky Short Tees") && preset.description().equals("Compact carries")
+                        && !preset.mandatoryRoutes(), "shared preset controls override base terrain values");
+        config.set("course.profiles.sky-event.terrains.sky.distance-scale", 0.95);
+        check(preset.settings(CourseTerrain.SKY).distanceScale() == 0.95, "a terrain exception overrides the preset scale");
         config.set("course.profile", "missing");
         check(CourseGenerationSettings.holes(config) == 18
-                        && CourseGenerationSettings.availableTerrains(config).equals(List.of(CourseTerrain.WOODLAND)),
+                        && CourseGenerationSettings.availableTerrains(config).equals(List.of(CourseTerrain.WOODLAND))
+                        && CourseGenerationSettings.read(config, CourseTerrain.SKY).distanceScale() == 1.25
+                        && CourseGenerationSettings.read(config, CourseTerrain.WOODLAND).distanceScale() == 0.85,
                 "missing profiles fall back to the base settings");
+    }
+
+    private static void checkCourseDistanceScaling() {
+        for (var terrain : CourseTerrain.values()) {
+            var defaults = CourseGenerationSettings.defaults(terrain);
+            var baseline = themed(defaults, 6, 41, CourseGrid.Layout.PARKLAND);
+            int shortLimit = terrain == CourseTerrain.PARKLAND ? 51 : 48;
+            for (double scale : new double[]{0.65, 1.35}) {
+                var settings = new CourseGenerationSettings(terrain, defaults.elevation(), defaults.fairwayWidth(),
+                        defaults.obstacleDensity(), defaults.hazardDensity(), defaults.archetypes(), scale);
+                var scaled = themed(settings, 6, 41, CourseGrid.Layout.PARKLAND);
+                var shortCourse = themed(settings, 6, 41, CourseGrid.Layout.SHORT);
+                double change = 0;
+                for (int hole = 0; hole < 6; hole++) {
+                    double distance = teeDistance(scaled, hole);
+                    double shortDistance = teeDistance(shortCourse, hole);
+                    change += distance - teeDistance(baseline, hole);
+                    check(distance >= 16 && shortDistance >= 16 && shortDistance <= shortLimit
+                                    && shortCourse.getHolePars().get(hole) == 1,
+                            terrain + " scaled tees are distinct and short holes stay short at " + scale
+                                    + " (distance " + distance + ", short " + shortDistance + ")");
+                }
+                check(scale < 1 ? change < -10 : change > 10, terrain + " scales distances in the requested direction");
+            }
+        }
+    }
+
+    private static double teeDistance(CourseGrid grid, int hole) {
+        var tee = grid.getTeePoints().get(hole);
+        var basket = grid.getHolePoints().get(hole);
+        return Math.hypot(basket.x() - tee.x(), basket.z() - tee.z());
     }
 
     private static void checkSelectableCourseProfiles() {
@@ -1215,6 +1311,9 @@ public final class RegressionChecks {
                         && HoleWind.CALM.relativeDirection(180).equals("calm")
                         && HoleWind.thunderstorm(41, 0, 1).relativeDirection(0).startsWith("shifting "),
                 "wind reads relative to Minecraft yaw, wraps correctly, and identifies calm and shifting wind");
+        check(south.hudDirection(-90).equals("Crosswind →") && south.hudDirection(450).equals("Crosswind ←")
+                        && HoleWind.thunderstorm(41, 0, 1).hudDirection(0).endsWith("(gusts)"),
+                "HUD crosswind arrows indicate which way the disc is pushed");
         check(wind.equals(HoleWind.forHole(41, 0)) && !wind.equals(HoleWind.forHole(41, 1)),
                 "hole conditions repeat for the same seed and hole");
         var windShot = new Vector();
@@ -1341,6 +1440,15 @@ public final class RegressionChecks {
         var third = second.progress().recordRound(card, player, "doubles", 4, day);
         check(third.dailyCredits() == 0 && third.progress().dailyProgress(day.plusDays(1)) == 0,
                 "completed challenge cannot pay again and resets at midnight");
+        var daily = first.progress().recordRound(card, player, "daily", 4, day, false);
+        check(daily.dailyCredits() == 35 && daily.bonusCredits() == 35
+                        && daily.progress().baskets() == first.progress().baskets()
+                        && daily.progress().bestCards().equals(first.progress().bestCards())
+                        && daily.progress().medals().equals(first.progress().medals()),
+                "eligible alternate formats complete the daily objective without awarding stroke-play records");
+        check(daily.progress().recordRound(card, player, "ffa", 4, day).dailyCredits() == 0
+                        && first.progress().recordRound(card, idle, "daily", 4, day, false).progress() == first.progress(),
+                "the challenge pays once across formats and only to participants");
         var clean = new ScoreCard();
         clean.recordParticipation(player);
         for (int i = 0; i < 9; i++) clean.recordBasket(i, 2, 3, player, 18);

@@ -8,6 +8,7 @@ import normalmanv2.normalDiscGolf.api.team.Team;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
 import normalmanv2.normalDiscGolf.impl.course.grid.CourseGrid;
 import normalmanv2.normalDiscGolf.impl.round.EliminationRound;
+import normalmanv2.normalDiscGolf.impl.round.ClubhouseRound;
 import normalmanv2.normalDiscGolf.impl.round.MatchPlayRound;
 import normalmanv2.normalDiscGolf.impl.round.RoundImpl;
 import normalmanv2.normalDiscGolf.impl.round.RoundPresentation;
@@ -60,6 +61,8 @@ public class DefaultRoundTurnManager implements DelegateRoundTurnManager, Wirabl
     }
 
     private void init() {
+        if (round instanceof ClubhouseRound event && event.event() instanceof ClubhouseRound.Signature signature)
+            hole = signature.hole();
         this.turnOrder = new ArrayList<>(this.round.getTeams());
         this.scoredGoals.putIfAbsent(this.hole, new HashSet<>());
     }
@@ -88,6 +91,10 @@ public class DefaultRoundTurnManager implements DelegateRoundTurnManager, Wirabl
         }
 
         if (this.allTeamsScoredCurrentHole(teams)) {
+            if (round instanceof ClubhouseRound event && event.event() instanceof ClubhouseRound.Signature) {
+                NDGManager.getInstance().getRoundHandler().endRound(round);
+                return;
+            }
             if (round instanceof EliminationRound elimination) {
                 boolean replay = elimination.finishStage();
                 teams = getTurnOrder();
@@ -210,6 +217,12 @@ public class DefaultRoundTurnManager implements DelegateRoundTurnManager, Wirabl
     public void reconcile() {
         List<Team> teams = getTurnOrder();
         if (teams.isEmpty() || currentIndex < 0 || allTeamsScoredCurrentHole(teams) || hasFinishedHole(teams.get(currentIndex))) nextTurn();
+    }
+
+    public Team nextTeamOnHole() {
+        List<Team> teams = getTurnOrder();
+        int next = teams.isEmpty() ? -1 : findNextUnscoredTeamIndex(teams);
+        return next < 0 ? null : teams.get(next);
     }
 
     private boolean allTeamsScoredCurrentHole(List<Team> teams) {

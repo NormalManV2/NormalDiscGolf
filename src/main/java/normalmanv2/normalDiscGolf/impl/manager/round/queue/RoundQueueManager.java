@@ -20,8 +20,11 @@ import normalmanv2.normalDiscGolf.impl.course.library.SavedCourse;
 import normalmanv2.normalDiscGolf.impl.competition.DailyCourse;
 import normalmanv2.normalDiscGolf.impl.course.tile.TileTypes;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
+import normalmanv2.normalDiscGolf.impl.admin.DiagnosticReports.RoundEvent;
+import normalmanv2.normalDiscGolf.impl.admin.DiagnosticReports.Stage;
 import normalmanv2.normalDiscGolf.impl.manager.round.lifecycle.RoundHandler;
 import normalmanv2.normalDiscGolf.impl.player.PlayerDataManager;
+import normalmanv2.normalDiscGolf.impl.player.score.RoundSummary;
 import normalmanv2.normalDiscGolf.impl.round.DoublesRound;
 import normalmanv2.normalDiscGolf.impl.round.FFARound;
 import normalmanv2.normalDiscGolf.impl.round.MatchPlayRound;
@@ -29,6 +32,7 @@ import normalmanv2.normalDiscGolf.impl.round.EliminationRound;
 import normalmanv2.normalDiscGolf.impl.round.RoundFormat;
 import normalmanv2.normalDiscGolf.impl.round.DailyRound;
 import normalmanv2.normalDiscGolf.impl.round.FeaturedChallengeRound;
+import normalmanv2.normalDiscGolf.impl.round.ClubhouseRound;
 import normalmanv2.normalDiscGolf.impl.team.TeamImpl;
 import normalmanv2.normalDiscGolf.impl.util.Constants;
 import org.bukkit.Bukkit;
@@ -49,6 +53,8 @@ public class RoundQueueManager {
         PLAYER_ALREADY_QUEUED,
         DIVISION_MISMATCH,
         PARTY_TOO_LARGE,
+        PARTY_LEADER_REQUIRED,
+        PRIVATE_PARTY_INCOMPLETE,
         ROUND_FULL,
         CUSTOM_COURSE_BUSY,
         DAILY_UNAVAILABLE,
@@ -67,6 +73,8 @@ public class RoundQueueManager {
                 case PLAYER_ALREADY_QUEUED -> "A party member is already queued.";
                 case DIVISION_MISMATCH -> "All party members must be in the same division to queue together.";
                 case PARTY_TOO_LARGE -> "That party is too large for this round format.";
+                case PARTY_LEADER_REQUIRED -> "Only the party leader can queue the party.";
+                case PRIVATE_PARTY_INCOMPLETE -> "Invite enough players to form complete sides before creating this private lobby.";
                 case ROUND_FULL -> "No queued round has enough space for your party yet.";
                 case CUSTOM_COURSE_BUSY -> "A round is already using that course.";
                 case DAILY_UNAVAILABLE -> "The Daily Course is currently unavailable.";
@@ -80,11 +88,24 @@ public class RoundQueueManager {
 
     public record Lobby(String id, CourseTerrain terrain, long seed, int holes, String preset, int capacity,
                         List<String> players, String status) {}
+    public record ReadyPlayer(UUID id, String name, boolean ready) {}
+    public record ReadyCheck(String id, UUID leader, boolean courseReady, boolean canStart, List<ReadyPlayer> players) {}
+
+    private static final class PrivateLobby {
+        private final Set<UUID> ready = new HashSet<>();
+        private UUID leader;
+
+        private PrivateLobby(UUID leader) {
+            this.leader = leader;
+            ready.add(leader);
+        }
+    }
 
     private final RoundHandler roundHandler;
     private final Set<GameRound> queuedRounds;
     private final PlayerDataManager playerDataManager;
     private final Map<GameRound, Long> readySince = new HashMap<>();
+    private final Map<GameRound, PrivateLobby> privateLobbies = new HashMap<>();
 
     public RoundQueueManager(RoundHandler roundHandler, PlayerDataManager playerDataManager) {
         this.roundHandler = roundHandler;
@@ -95,6 +116,7 @@ public class RoundQueueManager {
     public void clear() {
         this.queuedRounds.clear();
         this.readySince.clear();
+        this.privateLobbies.clear();
     }
 
     public boolean addPlayerToQueue(UUID player, String roundFormat) {
@@ -111,6 +133,11 @@ public class RoundQueueManager {
 
     public QueueResult addPartyToQueue(Collection<UUID> players, String roundFormat, String lobby, CourseTerrain terrain,
                                       String preset) {
+        return addPartyToQueue(players, roundFormat, lobby, terrain, preset, false);
+    }
+
+    public QueueResult addPartyToQueue(Collection<UUID> players, String roundFormat, String lobby, CourseTerrain terrain,
+                                      String preset, boolean privateLobby) {
         RoundFormat format = RoundFormat.parse(roundFormat);
         if (format == null || !format.canQueueDirectly()) return QueueResult.INVALID_FORMAT;
         String normalizedFormat = format.id();
@@ -131,6 +158,8 @@ public class RoundQueueManager {
         if (format == RoundFormat.MATCH && playerIds.size() > MatchPlayRound.PLAYERS) {
             return QueueResult.PARTY_TOO_LARGE;
         }
+        if (privateLobby && !"new".equalsIgnoreCase(lobby)) return QueueResult.LOBBY_UNAVAILABLE;
+        if (privateLobby && !completePrivateParty(format, playerIds.size())) return QueueResult.PRIVATE_PARTY_INCOMPLETE;
 
         QueueResult ready = validatePlayers(playerIds, true, true);
         if (ready != QueueResult.SUCCESS) return ready;
@@ -147,7 +176,7 @@ public class RoundQueueManager {
         if (terrain != null && (format == RoundFormat.DAILY || !profile.terrains().contains(terrain)))
             return QueueResult.TERRAIN_UNAVAILABLE;
         Division division = Division.JUNIOR; // Recreational matchmaking keeps friends together regardless of rating.
-        DefaultRoundSettings settings = this.createSettings(normalizedFormat, division);
+        DefaultRoundSettings settings = this.createSettings(normalizedFormat, division, privateLobby);
         if (lobby != null && !lobby.equalsIgnoreCase("new")) {
             return queuedRounds.stream()
                     .filter(round -> round.getId().equals(lobby))
@@ -164,9 +193,44 @@ public class RoundQueueManager {
         }
         GameRound round = createLobby(normalizedFormat, division, settings, daily, terrain, profile);
         QueueResult joined = commitParty(round, playerIds, normalizedFormat);
-        if (joined == QueueResult.SUCCESS) addRoundToQueue(round);
+        if (joined == QueueResult.SUCCESS) addPlayerLobby(round, playerIds);
         else roundHandler.discardRound(round);
         return joined;
+    }
+
+    public QueueResult rematch(Player leader, RoundSummary summary, boolean replayLayout, boolean privateLobby) {
+        var party = NDGManager.getInstance().getPartyManager().getPartyById(leader.getUniqueId());
+        if (party != null && !party.getOwner().equals(leader.getUniqueId())) {
+            return QueueResult.PARTY_LEADER_REQUIRED;
+        }
+        var ids = party == null ? List.of(leader.getUniqueId()) : List.copyOf(party.getTeamMembers());
+        RoundFormat format = summary.rematch().format();
+        if (privateLobby && !completePrivateParty(format, ids.size())) return QueueResult.PRIVATE_PARTY_INCOMPLETE;
+        QueueResult ready = validatePlayers(ids);
+        if (ready != QueueResult.SUCCESS) return ready;
+        var recipe = summary.generatedCourse();
+        var settings = createSettings(format.id(), Division.JUNIOR, privateLobby);
+        String world = createWorldName(format.id(), settings.division());
+        long seed = replayLayout ? recipe.seed() : java.util.concurrent.ThreadLocalRandom.current().nextLong();
+        if (!replayLayout && seed == recipe.seed()) seed ^= 1;
+        CourseImpl course = replayLayout && summary.rematch().libraryReplay() ? recipe.instantiate(settings.division(), world)
+                : new CourseImpl(settings.division(), recipe.grid(seed), world, recipe.preset());
+        GameRound round = roundHandler.createQueuedRound(format.id(), course, world, settings);
+        QueueResult joined = commitParty(round, ids, format.id());
+        if (joined != QueueResult.SUCCESS) roundHandler.discardRound(round);
+        else {
+            addPlayerLobby(round, ids);
+            notifyPlayers(round, "§a" + (replayLayout ? "Rematch queued on the same layout." : "Rematch queued on a new layout.")
+                    + " " + course.generationInfo(), false);
+        }
+        return joined;
+    }
+
+    private void addPlayerLobby(GameRound round, List<UUID> players) {
+        addRoundToQueue(round);
+        if (!round.isPrivate()) return;
+        privateLobbies.put(round, new PrivateLobby(players.get(0)));
+        if (players.size() > 1) notifyPlayers(round, "§bPrivate lobby ready check. Open /ndg lobby or use /ndg lobby ready.", false);
     }
 
     public List<CourseTerrain> availableTerrains() {
@@ -208,7 +272,7 @@ public class RoundQueueManager {
                     Long since = readySince.get(round);
                     String status = roundHandler.isBuildingCourse(round) ? "Preparing course"
                             : !roundHandler.courseReady(round) ? "Waiting to prepare course"
-                            : since == null ? "Course ready · Waiting for players" : "Starting in " + secondsRemaining(since) + "s";
+                            : since == null ? "Course ready · Waiting for players" : "Starting in " + secondsRemaining(round, since) + "s";
                     return new Lobby(round.getId(), course.grid().terrain(), course.seed(), course.holes(),
                             course.generationPreset(), capacity, names, status);
                 }).toList();
@@ -279,6 +343,20 @@ public class RoundQueueManager {
 
     private QueueResult validatePlayers(List<UUID> playerIds) {
         return validatePlayers(playerIds, true, false);
+    }
+
+    public QueueResult addClubhouseEvent(UUID player, ClubhouseRound.Event event) {
+        var ids = List.of(player);
+        QueueResult ready = validatePlayers(ids);
+        if (ready != QueueResult.SUCCESS) return ready;
+        String format = RoundFormat.CLUBHOUSE.id();
+        String worldName = createWorldName(format, Division.JUNIOR);
+        var settings = new DefaultRoundSettings(1, RoundType.RECREATIONAL, Division.JUNIOR, true);
+        var round = roundHandler.createQueuedClubhouseEvent(event, worldName, settings);
+        QueueResult joined = commitParty(round, ids, format);
+        if (joined == QueueResult.SUCCESS) addRoundToQueue(round);
+        else roundHandler.discardRound(round);
+        return joined;
     }
 
     public QueueResult addSetupTest(UUID owner, CourseGenerationSettings generation, long seed) {
@@ -358,6 +436,55 @@ public class RoundQueueManager {
     public void removeRoundFromQueue(GameRound round) {
         this.queuedRounds.remove(round);
         this.readySince.remove(round);
+        this.privateLobbies.remove(round);
+    }
+
+    public ReadyCheck readyCheck(UUID player) {
+        GameRound round = getQueuedRound(player).orElse(null);
+        PrivateLobby lobby = privateLobbies.get(round);
+        if (lobby == null) return null;
+        List<ReadyPlayer> roster = lobbyRoster(round, lobby);
+        boolean courseReady = roundHandler.courseReady(round);
+        return new ReadyCheck(round.getId(), lobby.leader, courseReady,
+                courseReady && shouldStartRound(round) && roster.stream().allMatch(ReadyPlayer::ready), roster);
+    }
+
+    public boolean setReady(Player player, boolean ready) {
+        UUID id = player.getUniqueId();
+        GameRound round = getQueuedRound(id).orElse(null);
+        PrivateLobby lobby = privateLobbies.get(round);
+        if (lobby == null) return false;
+        boolean changed = ready ? lobby.ready.add(id) : lobby.ready.remove(id);
+        if (changed) {
+            if (!ready) readySince.remove(round);
+            notifyPlayers(round, "§b" + player.getName() + (ready ? " is ready." : " is no longer ready."), false);
+        }
+        return true;
+    }
+
+    public String startPrivateLobby(Player player) {
+        UUID id = player.getUniqueId();
+        var status = readyCheck(id);
+        if (status == null) return "You do not have a private lobby.";
+        if (!status.leader().equals(id)) return "Only the private lobby leader can start now.";
+        if (!status.courseReady()) return "Wait for the course to finish preparing.";
+        if (!status.canStart()) return "The lobby needs enough players for this mode, and everyone must be ready.";
+        GameRound round = getQueuedRound(id).orElseThrow();
+        NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class).diagnosticReports().noteRoundEvent(round, RoundEvent.STARTED_EARLY, Stage.QUEUE);
+        notifyPlayers(round, "§aStarting private round now.", false);
+        removeRoundFromQueue(round);
+        roundHandler.startRound(round);
+        return null;
+    }
+
+    private List<ReadyPlayer> lobbyRoster(GameRound round, PrivateLobby lobby) {
+        var roster = round.getTeams().stream().flatMap(team -> team.getTeamMembers().stream()).toList();
+        lobby.ready.retainAll(roster);
+        if (!roster.isEmpty() && !roster.contains(lobby.leader)) lobby.leader = roster.get(0);
+        return roster.stream().map(id -> {
+            Player player = Bukkit.getPlayer(id);
+            return new ReadyPlayer(id, player == null ? "Disconnected" : player.getName(), player != null && lobby.ready.contains(id));
+        }).toList();
     }
 
     public boolean isRoundQueued(GameRound round) {
@@ -377,23 +504,41 @@ public class RoundQueueManager {
             if (round.getTeams().isEmpty()) {
                 iterator.remove();
                 readySince.remove(round);
+                privateLobbies.remove(round);
                 this.roundHandler.discardRound(round);
                 continue;
             }
             if (!this.shouldStartRound(round)) {
                 readySince.remove(round);
+                if (round.isPrivate() && RoundFormat.of(round).canQueueDirectly()) {
+                    notifyPlayers(round, "§ePrivate lobby closed because there are too few players. You can queue again.", false);
+                    iterator.remove();
+                    privateLobbies.remove(round);
+                    this.roundHandler.discardRound(round);
+                }
                 continue;
             }
-            long since = readySince.computeIfAbsent(round, ignored -> System.currentTimeMillis());
-            long remaining = secondsRemaining(since);
-            boolean courseReady = this.roundHandler.courseReady(round);
-            String message = courseReady ? "§aRound starts in " + remaining + "s" : "§eWaiting for the course to be ready";
-            for (Team team : round.getTeams()) for (UUID id : team.getTeamMembers()) {
-                Player player = Bukkit.getPlayer(id);
-                if (player != null) player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR, new net.md_5.bungee.api.chat.TextComponent(message + " §7• " + round.getTeams().size() + " teams"));
+            PrivateLobby lobby = privateLobbies.get(round);
+            boolean courseReady = roundHandler.courseReady(round);
+            if (lobby != null) {
+                List<ReadyPlayer> roster = lobbyRoster(round, lobby);
+                long ready = roster.stream().filter(ReadyPlayer::ready).count();
+                if (ready < roster.size() || !courseReady) {
+                    readySince.remove(round);
+                    notifyPlayers(round, "§e" + (courseReady ? "Course ready" : "Preparing course") + " §7• " + ready + "/"
+                            + roster.size() + " ready §7• /ndg lobby", true);
+                    continue;
+                }
+            } else if (!courseReady) {
+                notifyPlayers(round, "§eWaiting for the course to be ready", true);
+                continue;
             }
-            if (!courseReady || remaining > 0 && !round.isFull()) continue;
+            long since = readySince.computeIfAbsent(round, ignored -> System.nanoTime());
+            long remaining = secondsRemaining(round, since);
+            notifyPlayers(round, "§a" + (round.isPrivate() ? "Private round" : "Round") + " starts in " + remaining + "s", true);
+            if (remaining > 0 && (round.isPrivate() || !round.isFull())) continue;
             readySince.remove(round);
+            privateLobbies.remove(round);
 
             iterator.remove();
             this.roundHandler.startRound(round);
@@ -401,9 +546,26 @@ public class RoundQueueManager {
         }
     }
 
-    private static long secondsRemaining(long since) {
-        int seconds = NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class).getConfig().getInt("queue-countdown-seconds", 15);
-        return Math.max(0, seconds - (System.currentTimeMillis() - since) / 1000);
+    private static void notifyPlayers(GameRound round, String message, boolean actionBar) {
+        for (Team team : round.getTeams()) for (UUID id : team.getTeamMembers()) {
+            Player player = Bukkit.getPlayer(id);
+            if (player == null) continue;
+            if (actionBar) player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR,
+                    new net.md_5.bungee.api.chat.TextComponent(message + " §7• " + round.getTeams().size() + " teams"));
+            else player.sendMessage(message);
+        }
+    }
+
+    private long secondsRemaining(GameRound round, long since) {
+        int seconds = round.isPrivate() ? config().getInt("private-queue-countdown-seconds", 3)
+                : config().getInt("queue-countdown-seconds", 15);
+        return Math.max(0, seconds - (System.nanoTime() - since) / 1_000_000_000L);
+    }
+
+    private static boolean completePrivateParty(RoundFormat format, int size) {
+        if (format.usesDoublesTeams()) return size >= Constants.DOUBLES_ROUND_MIN_TEAMS * 2 && size % 2 == 0;
+        if (format == RoundFormat.MATCH || format == RoundFormat.ELIMINATION) return size >= 2;
+        return true;
     }
 
     private boolean shouldStartRound(GameRound round) {
@@ -411,10 +573,6 @@ public class RoundQueueManager {
         if (round instanceof MatchPlayRound) {
             return round.getTeams().size() == MatchPlayRound.PLAYERS && round.getTeams().stream().allMatch(Team::isFull);
         }
-        if (round.isPrivate()) {
-            return true;
-        }
-
         if (round instanceof FFARound) {
             return !round.getTeams().isEmpty();
         }
@@ -449,6 +607,7 @@ public class RoundQueueManager {
             if (round.getTeams().isEmpty()) {
                 roundIterator.remove();
                 readySince.remove(round);
+                privateLobbies.remove(round);
                 this.roundHandler.discardRound(round);
             }
         }
@@ -547,20 +706,20 @@ public class RoundQueueManager {
         return false;
     }
 
-    private DefaultRoundSettings createSettings(String roundFormat, Division division) {
+    private DefaultRoundSettings createSettings(String roundFormat, Division division, boolean privateLobby) {
         if (RoundFormat.parse(roundFormat).usesDoublesTeams()) {
             return (DefaultRoundSettings) DelegateRoundSettings.create(
                     Constants.DOUBLES_ROUND_MAX_TEAMS,
                     RoundType.RECREATIONAL,
                     division,
-                    false);
+                    privateLobby);
         }
 
         return (DefaultRoundSettings) DelegateRoundSettings.create(
                 roundFormat.equalsIgnoreCase("MATCH") ? MatchPlayRound.PLAYERS : Constants.FFA_ROUND_MAX_PLAYERS,
                 RoundType.RECREATIONAL,
                 division,
-                false);
+                privateLobby);
     }
 
     private boolean matchesQueuedRound(GameRound round, String roundFormat, RoundType type, Division division,
@@ -584,7 +743,7 @@ public class RoundQueueManager {
         long seed = profile.nextSeed();
         CourseGrid grid = new CourseGrid(23, ((holes + 2) / 3) * 7 + 2, List.of(TileTypes.values()),
                 holes, seed, layout, terrain == null ? profile.settings(seed) : profile.settings(terrain),
-                !shortLayout && config().getBoolean("course.mandatory-routes", true));
+                !shortLayout && profile.mandatoryRoutes());
         return new CourseCreator().create(division, grid, worldName, profile.id() == null ? null : profile.label());
     }
 

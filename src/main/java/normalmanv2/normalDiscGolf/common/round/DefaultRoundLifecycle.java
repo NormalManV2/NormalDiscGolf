@@ -26,6 +26,8 @@ import normalmanv2.normalDiscGolf.impl.round.RoundImpl;
 import normalmanv2.normalDiscGolf.impl.round.ArcadeRound;
 import normalmanv2.normalDiscGolf.impl.round.DailyRound;
 import normalmanv2.normalDiscGolf.impl.round.FeaturedChallengeRound;
+import normalmanv2.normalDiscGolf.impl.round.ClubhouseRound;
+import normalmanv2.normalDiscGolf.impl.round.ClubhouseEventResults;
 import normalmanv2.normalDiscGolf.impl.round.CompetitionRound;
 import normalmanv2.normalDiscGolf.impl.round.WeeklyTournamentRound;
 import normalmanv2.normalDiscGolf.impl.round.RoundFormat;
@@ -103,6 +105,11 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
             return RoundResult.NOT_ENOUGH_TEAMS;
         if (this.round instanceof MatchPlayRound match && !match.hasOpponents()) return RoundResult.NOT_ENOUGH_TEAMS;
         if (this.round instanceof EliminationRound elimination && !elimination.hasOpponents()) return RoundResult.NOT_ENOUGH_TEAMS;
+        if (this.round instanceof ClubhouseRound event && event.event() instanceof ClubhouseRound.TourLeg leg
+                && !NDGManager.getInstance().getClubhouseTours().open(leg.tour())) {
+            sendRoundMessage(ChatColor.YELLOW + "The tour is closed. You can queue for another round.");
+            return RoundResult.INVALID;
+        }
 
         this.started = true;
         this.state = RoundState.START;
@@ -188,7 +195,9 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
             sendRoundMessage(ChatColor.AQUA + course.generationInfo());
         if (round instanceof SetupTestRound)
             sendRoundMessage(ChatColor.AQUA + "Setup test round • One hole • Practice only");
-        if (this.round instanceof FeaturedChallengeRound featured) {
+        if (this.round instanceof ClubhouseRound event) {
+            ClubhouseEventResults.start(event);
+        } else if (this.round instanceof FeaturedChallengeRound featured) {
             loadLayoutGhosts(featured, manager.getFeaturedChallenge().personalBests(), "Challenge", "/ndg featured challenge ghost");
         } else if (this.round instanceof RoundImpl live && live.getCourse().isLibraryReplay()
                 && RoundFormat.of(live) == RoundFormat.FFA) {
@@ -215,12 +224,14 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
         try {
             this.applyRoundRewards();
             this.sendRoundResults();
+            if (round instanceof ClubhouseRound event) ClubhouseEventResults.finish(event);
+            if (round instanceof FeaturedChallengeRound challenge) ClubhouseEventResults.publishSignatureHoles(challenge);
             Map<UUID, RoundSummary.FeaturedResult> featuredResults =
                     round instanceof FeaturedChallengeRound challenge && challenge.play().ghosts() != null
                             ? publishCourseRecords(challenge) : Map.of();
             this.sendRoundSummaries(featuredResults);
             if (round instanceof DailyRound daily) publishDailyResults(daily);
-            if (round instanceof RoundImpl live && !(live instanceof FeaturedChallengeRound)
+            if (round instanceof RoundImpl live && !(live instanceof FeaturedChallengeRound) && !(live instanceof ClubhouseRound)
                     && live.getCourse().isLibraryReplay() && live.play().ghosts() != null)
                 publishCourseRecords(live);
             if (round instanceof WeeklyTournamentRound weekly) NDGManager.getInstance().getWeeklyTournaments().finish(weekly);
@@ -232,7 +243,7 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
     }
 
     private void applyRoundRewards() {
-        if (round instanceof WeeklyTournamentRound || round instanceof SetupTestRound) return;
+        if (round instanceof WeeklyTournamentRound || round instanceof SetupTestRound || round instanceof ClubhouseRound) return;
         int creditsPerBasket = Math.max(0, plugin.getConfig().getInt("disc-shop.credits-per-basket", 10));
         if (round instanceof MatchPlayRound match) {
             payMatchBaskets(match, creditsPerBasket);
@@ -242,16 +253,21 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
             for (UUID id : elimination.entrants()) payBasketCredits(id, elimination.rewardBaskets(id), creditsPerBasket);
             return;
         }
-        if (round instanceof SingleThrowRound || round instanceof ArcadeRound || round instanceof DailyRound
-                || round instanceof RoundImpl impl && (impl.getCourse().isCustom() || impl.getCourse().isLibraryReplay())) {
-            for (Team team : round.getTeams())
-                payBasketCredits(team.getOwner(), round.getScoreCardByTeam(team).getHoledOutCount(), creditsPerBasket);
-            return;
-        }
         LocalDate day = LocalDate.now(ZoneOffset.UTC);
         RoundFormat format = RoundFormat.of(round);
         if (format == null) format = RoundFormat.FFA;
         int holes = round.getCourse().holes();
+        boolean trackRecords = !(round instanceof SingleThrowRound || round instanceof ArcadeRound || round instanceof DailyRound
+                || round instanceof RoundImpl impl && (impl.getCourse().isCustom() || impl.getCourse().isLibraryReplay()));
+        if (!trackRecords) {
+            for (Team team : round.getTeams()) for (UUID id : team.getTeamMembers()) {
+                ScoreCard card = round.getScoreCardByTeam(team);
+                var data = round.getPlayerDataManager().getDataByPlayer(id);
+                if (card != null && data != null)
+                    payRoundCredits(id, Bukkit.getPlayer(id), data, card, format, holes, day, creditsPerBasket, false);
+            }
+            return;
+        }
         var seasons = NDGManager.getInstance().getRankedSeasons();
         var completedAt = seasons.now();
         var seasonScores = new ArrayList<RankedSeason.Score>();
@@ -273,30 +289,41 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
                     if (change != null)
                         seasonScores.add(new RankedSeason.Score(playerId, formatPlayerName(playerId), change.roundRating(), holes));
                 }
-                var clubhouse = playerData.getClubhouse();
-                var result = clubhouse.recordRound(scoreCard, playerId, format.id(), holes, day);
-                playerData.setClubhouse(result.progress());
-                long credits = (long) scoreCard.getHoledOutCount() * creditsPerBasket + result.bonusCredits();
-                playerData.setDiscBag(playerData.getDiscBag().earn(credits));
-                this.round.getPlayerDataManager().savePlayerData(playerId);
-                if (player != null && credits > 0) {
-                    player.sendMessage(ChatColor.GOLD + "Round reward: +" + credits + " credits. Balance: "
-                            + playerData.getDiscBag().credits() + ". Open /ndg shop.");
-                    if (result.streakCredits() > 0)
-                        player.sendMessage(ChatColor.GOLD + "Basket streak bonus: +" + result.streakCredits() + " credits.");
-                    if (result.dailyCredits() > 0)
-                        player.sendMessage(ChatColor.GREEN + "Daily challenge complete: " + DailyChallenge.forDay(day).title()
-                                + " (+" + result.dailyCredits() + " credits).");
-                    for (ClubhouseMedal medal : result.newMedals())
-                        player.sendMessage(ChatColor.LIGHT_PURPLE + "Clubhouse medal: " + medal.title() + " (+" + medal.credits() + " credits).");
-                }
-                if (player != null && result.bestCard()) {
-                    player.sendMessage(ChatColor.AQUA + "New personal best: " + formatRelativeScore(scoreCard.getTotalScore())
-                            + " on a " + holes + "-hole " + format.label() + " card.");
-                }
+                payRoundCredits(playerId, player, playerData, scoreCard, format, holes, day, creditsPerBasket, true);
             }
         }
         seasons.recordRound(completedAt, seasonScores);
+    }
+
+    private void payRoundCredits(UUID id, Player player, PlayerData data, ScoreCard card, RoundFormat format,
+                                 int holes, LocalDate day, int creditsPerBasket, boolean trackRecords) {
+        var progress = data.getClubhouse();
+        var bag = data.getDiscBag();
+        var result = progress.recordRound(card, id, format.id(), holes, day, trackRecords);
+        long credits = (long) card.getHoledOutCount() * creditsPerBasket + result.bonusCredits();
+        data.setClubhouse(result.progress());
+        data.setDiscBag(bag.earn(credits));
+        if (!round.getPlayerDataManager().savePlayerData(id)) {
+            data.setClubhouse(progress);
+            data.setDiscBag(bag);
+            if (player != null && (credits > 0 || result.progress() != progress))
+                player.sendMessage(ChatColor.RED + "Could not save your round credits and clubhouse progress.");
+            return;
+        }
+        if (player == null) return;
+        if (credits > 0) {
+            player.sendMessage(ChatColor.GOLD + "Round reward: +" + credits + " credits. Balance: "
+                    + data.getDiscBag().credits() + ". Open /ndg shop.");
+            if (result.streakCredits() > 0)
+                player.sendMessage(ChatColor.GOLD + "Basket streak bonus: +" + result.streakCredits() + " credits.");
+            if (result.dailyCredits() > 0)
+                player.sendMessage(ChatColor.GREEN + "Daily challenge complete: " + DailyChallenge.forDay(day).title()
+                        + " (+" + result.dailyCredits() + " credits).");
+            for (ClubhouseMedal medal : result.newMedals())
+                player.sendMessage(ChatColor.LIGHT_PURPLE + "Clubhouse medal: " + medal.title() + " (+" + medal.credits() + " credits).");
+        }
+        if (result.bestCard()) player.sendMessage(ChatColor.AQUA + "New personal best: " + formatRelativeScore(card.getTotalScore())
+                + " on a " + holes + "-hole " + format.label() + " card.");
     }
 
     private void publishDailyResults(DailyRound daily) {
@@ -594,16 +621,20 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
         RoundFormat format = RoundFormat.of(active);
         var course = active.getCourse();
         var savedCourse = round instanceof SetupTestRound ? null : SavedCourse.capture(course, format);
-        String courseName = round instanceof FeaturedChallengeRound challenge ? challenge.definition().entry().displayName()
+        var rematch = savedCourse != null && format != null && format.canQueueDirectly() && !(round instanceof CompetitionRound)
+                ? new RoundSummary.Rematch(format, round.isPrivate(), course.isLibraryReplay()) : null;
+        String courseName = round instanceof ClubhouseRound event ? event.event().entry().displayName()
+                : round instanceof FeaturedChallengeRound challenge ? challenge.definition().entry().displayName()
                 : course.isCustom() ? course.name() : course.grid().terrain().label();
-        String label = (round instanceof SetupTestRound ? "Setup Test" : format == null ? "Disc Golf" : format.label()) + " | "
+        String label = (round instanceof ClubhouseRound event ? event.event().title()
+                : round instanceof SetupTestRound ? "Setup Test" : format == null ? "Disc Golf" : format.label()) + " | "
                 + courseName;
         Set<UUID> recipients = new HashSet<>();
         if (round instanceof EliminationRound elimination) recipients.addAll(elimination.entrants());
         else for (Team team : round.getTeams()) recipients.addAll(team.getTeamMembers());
         for (UUID id : recipients) {
             var summary = new RoundSummary(label, summaryScore(active, id), active.play().analytics(id),
-                    !course.isCustom(), savedCourse, featuredResults.get(id));
+                    !course.isCustom(), savedCourse, featuredResults.get(id), rematch);
             active.getPlayerDataManager().getOrCreatePlayerData(id).setLatestRoundSummary(summary);
             Player player = Bukkit.getPlayer(id);
             if (player != null) {

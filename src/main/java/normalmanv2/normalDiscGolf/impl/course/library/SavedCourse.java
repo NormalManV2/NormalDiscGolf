@@ -53,6 +53,8 @@ public record SavedCourse(long seed, int holes, int width, int depth, List<TileT
                 settings.terrain(), settings.elevation(), settings.fairwayWidth(), settings.obstacleDensity(),
                 settings.hazardDensity(), settings.archetypes(), format);
         String key = recipe.toString() + (mandatoryRoutes ? "|mandatory-routes" : "");
+        if (settings.distanceScale() != CourseGenerationSettings.DEFAULT_DISTANCE_SCALE)
+            key += "|distance-scale=" + settings.distanceScale();
         return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -61,7 +63,10 @@ public record SavedCourse(long seed, int holes, int width, int depth, List<TileT
     }
 
     public CourseImpl instantiate(Division division, String worldName) {
-        var grid = new CourseGrid(width, depth, tileTypes, holes, seed, layout, settings, mandatoryRoutes);
-        return new CourseImpl(division, grid, worldName, preset, this);
+        return new CourseImpl(division, grid(seed), worldName, preset, this);
+    }
+
+    public CourseGrid grid(long courseSeed) {
+        return new CourseGrid(width, depth, tileTypes, holes, courseSeed, layout, settings, mandatoryRoutes);
     }
 }

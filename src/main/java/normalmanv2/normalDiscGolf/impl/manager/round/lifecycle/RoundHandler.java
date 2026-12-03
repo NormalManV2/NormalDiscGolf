@@ -16,22 +16,7 @@ import normalmanv2.normalDiscGolf.impl.course.grid.CourseGridWorldCreator;
 import normalmanv2.normalDiscGolf.impl.course.library.FeaturedChallenge;
 import normalmanv2.normalDiscGolf.impl.course.obstacle.generator.ObstacleGenerator;
 import normalmanv2.normalDiscGolf.impl.manager.flight.DiscFlightManager;
-import normalmanv2.normalDiscGolf.impl.round.DoublesRound;
-import normalmanv2.normalDiscGolf.impl.round.BestShotRound;
-import normalmanv2.normalDiscGolf.impl.round.WorstShotRound;
-import normalmanv2.normalDiscGolf.impl.round.OneDiscRound;
-import normalmanv2.normalDiscGolf.impl.round.DiscRouletteRound;
-import normalmanv2.normalDiscGolf.impl.round.EliminationRound;
-import normalmanv2.normalDiscGolf.impl.round.AceRaceRound;
-import normalmanv2.normalDiscGolf.impl.round.ClosestToPinRound;
-import normalmanv2.normalDiscGolf.impl.round.ArcadeRound;
-import normalmanv2.normalDiscGolf.impl.round.DailyRound;
-import normalmanv2.normalDiscGolf.impl.round.FeaturedChallengeRound;
-import normalmanv2.normalDiscGolf.impl.round.WeeklyTournamentRound;
-import normalmanv2.normalDiscGolf.impl.round.FFARound;
-import normalmanv2.normalDiscGolf.impl.round.MatchPlayRound;
-import normalmanv2.normalDiscGolf.impl.round.RoundFormat;
-import normalmanv2.normalDiscGolf.impl.round.RoundState;
+import normalmanv2.normalDiscGolf.impl.round.*;
 import normalmanv2.normalDiscGolf.impl.util.BukkitCompatibility;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
@@ -157,6 +142,7 @@ public class RoundHandler {
             return;
         }
 
+        plugin.diagnosticReports().noteCourse(round, Phase.CANCELED);
         DiscFlightManager.cleanupRound(round.getId());
         this.roundsRequiringPreparation.remove(round);
         this.preparedRounds.remove(round);
@@ -217,6 +203,7 @@ public class RoundHandler {
             case DAILY -> new DailyRound((DailyCourse)course, courseName, settings);
             case WEEKLY -> new WeeklyTournamentRound((WeeklyCourse)course, courseName, settings);
             case FEATURED -> throw new IllegalArgumentException("A Featured Challenge requires a weekly layout");
+            case CLUBHOUSE -> throw new IllegalArgumentException("A clubhouse event requires a saved layout");
             case MATCH -> new MatchPlayRound(course, courseName, settings);
         };
 
@@ -224,12 +211,16 @@ public class RoundHandler {
     }
 
     public GameRound createQueuedSetupTest(CourseImpl course, String courseName, DefaultRoundSettings settings) {
-        return prepareOnQueue(new normalmanv2.normalDiscGolf.impl.round.SetupTestRound(course, courseName, settings));
+        return prepareOnQueue(new SetupTestRound(course, courseName, settings));
     }
 
     public GameRound createQueuedFeaturedChallenge(FeaturedChallenge.Definition challenge, String courseName,
                                                    DefaultRoundSettings settings) {
         return prepareOnQueue(new FeaturedChallengeRound(challenge, courseName, settings));
+    }
+
+    public GameRound createQueuedClubhouseEvent(ClubhouseRound.Event event, String courseName, DefaultRoundSettings settings) {
+        return prepareOnQueue(new ClubhouseRound(event, courseName, settings));
     }
 
     private GameRound prepareOnQueue(GameRound round) {
@@ -373,6 +364,7 @@ public class RoundHandler {
     }
 
     private void cancelPreparingRound(GameRound round, String message) {
+        plugin.diagnosticReports().noteCourse(round, Phase.CANCELED);
         BukkitTask task = this.preparationTasks.remove(round);
         if (task != null) {
             task.cancel();
@@ -503,12 +495,26 @@ public class RoundHandler {
         NDGManager.getInstance().getPlayerSessionManager().restorePlayer(player);
     }
 
+    public void disconnectPlayer(Player player) {
+        for (GameRound round : getActiveRounds()) {
+            if (round instanceof RoundImpl live && live.play().disconnect(player)) return;
+        }
+        leavePlayer(player);
+    }
+
+    public void reconnectPlayer(Player player) {
+        for (GameRound round : getActiveRounds()) {
+            if (round instanceof RoundImpl live && live.play().reconnect(player)) return;
+        }
+    }
+
     /** Used for queues that never started, so cancellation does not require an active lifecycle. */
     public void discardRound(GameRound round) {
         if (this.preparingRounds.contains(round) || this.startWhenPrepared.contains(round)) {
             cancelPreparingRound(round, null);
             return;
         }
+        plugin.diagnosticReports().noteCourse(round, Phase.CANCELED);
         roundsRequiringPreparation.remove(round);
         preparedRounds.remove(round);
         round.setState(RoundState.CANCEL);

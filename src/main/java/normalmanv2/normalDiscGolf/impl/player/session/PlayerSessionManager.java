@@ -32,8 +32,12 @@ public class PlayerSessionManager {
                 continue;
             }
 
-            this.roundSessions.put(playerId, PlayerRoundSession.capture(player, round.getId()));
+            beginPlayer(round, player);
         }
+    }
+
+    public void beginPlayer(GameRound round, Player player) {
+        this.roundSessions.computeIfAbsent(player.getUniqueId(), id -> PlayerRoundSession.capture(player, round.getId()));
     }
 
     public boolean restorePlayer(Player player) {

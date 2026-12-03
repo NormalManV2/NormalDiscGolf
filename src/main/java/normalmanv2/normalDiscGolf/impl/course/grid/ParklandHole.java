@@ -1,6 +1,7 @@
 package normalmanv2.normalDiscGolf.impl.course.grid;
 
 import normalmanv2.normalDiscGolf.impl.course.tile.TileTypes;
+import normalmanv2.normalDiscGolf.impl.util.Bounds;
 
 import java.util.List;
 
@@ -39,6 +40,39 @@ public enum ParklandHole {
             case POND -> new int[][]{{1,2},{4,2}};
             default -> throw new IllegalStateException("No short route for " + title);
         };
+    }
+
+    /** The final point is the hazard. Scale the route inside its existing seven-tile cell. */
+    int[][] positions(boolean shortLayout, double scale) {
+        int[][] route = shortLayout ? shortWaypoints() : waypoints;
+        var points = java.util.Arrays.copyOf(route, route.length + 1);
+        points[route.length] = new int[]{hazardX, hazardZ};
+        if (scale == CourseGenerationSettings.DEFAULT_DISTANCE_SCALE) return points;
+
+        int[] min = route[0].clone(), max = route[0].clone();
+        for (int[] point : route) for (int axis = 0; axis < 2; axis++) {
+            min[axis] = Math.min(min[axis], point[axis]);
+            max[axis] = Math.max(max[axis], point[axis]);
+        }
+        int span = Math.max(max[0] - min[0], max[1] - min[1]);
+        double factor = Math.min(scale, (shortLayout ? 3.0 : 6.0) / span);
+        int[] tee = route[0];
+        int[] shifts = new int[2];
+        for (int axis = 0; axis < 2; axis++) {
+            int low = scaleCoordinate(min[axis], tee[axis], factor);
+            int high = scaleCoordinate(max[axis], tee[axis], factor);
+            shifts[axis] = Bounds.clamp(0, -low, 6 - high);
+        }
+        for (int i = 0; i < points.length; i++) {
+            int x = scaleCoordinate(points[i][0], tee[0], factor) + shifts[0];
+            int z = scaleCoordinate(points[i][1], tee[1], factor) + shifts[1];
+            points[i] = new int[]{Bounds.clamp(x, 0, 6), Bounds.clamp(z, 0, 6)};
+        }
+        return points;
+    }
+
+    private static int scaleCoordinate(int coordinate, int anchor, double scale) {
+        return anchor + (int)Math.round((coordinate - anchor) * scale);
     }
 
     static int[] transform(int x, int z, int orientation) {

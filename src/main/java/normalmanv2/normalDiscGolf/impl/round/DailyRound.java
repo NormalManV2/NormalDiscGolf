@@ -2,6 +2,7 @@ package normalmanv2.normalDiscGolf.impl.round;
 
 import normalmanv2.normalDiscGolf.common.round.DefaultRoundSettings;
 import normalmanv2.normalDiscGolf.impl.competition.DailyCourse;
+
 public final class DailyRound extends CompetitionRound {
     public DailyRound(DailyCourse course, String id, DefaultRoundSettings settings) {
         super(course, id, settings);

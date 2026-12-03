@@ -15,6 +15,8 @@ public class PlayerData {
     private Set<String> unavailableDiscIds = Set.of();
     private ClubhouseProgress clubhouse = new ClubhouseProgress();
     private boolean puttingLessonDismissed;
+    private Integer puttingLadderBest;
+    private Integer rangeTargetBest;
     private RoundSummary latestRoundSummary;
     private Set<String> competitionRewards = Set.of();
 
@@ -41,6 +43,10 @@ public class PlayerData {
     public void setClubhouse(ClubhouseProgress clubhouse) { this.clubhouse = clubhouse; }
     public boolean isPuttingLessonDismissed() { return puttingLessonDismissed; }
     public void setPuttingLessonDismissed(boolean dismissed) { puttingLessonDismissed = dismissed; }
+    public Integer getPuttingLadderBest() { return puttingLadderBest; }
+    public void setPuttingLadderBest(Integer baskets) { puttingLadderBest = baskets; }
+    public Integer getRangeTargetBest() { return rangeTargetBest; }
+    public void setRangeTargetBest(Integer points) { rangeTargetBest = points; }
 
     public RoundSummary getLatestRoundSummary() { return latestRoundSummary; }
     public void setLatestRoundSummary(RoundSummary summary) { this.latestRoundSummary = summary; }

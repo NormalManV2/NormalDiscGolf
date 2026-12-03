@@ -1,6 +1,7 @@
 package normalmanv2.normalDiscGolf.impl.player.score;
 
 import normalmanv2.normalDiscGolf.impl.course.library.SavedCourse;
+import normalmanv2.normalDiscGolf.impl.round.RoundFormat;
 import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 
@@ -11,10 +12,15 @@ import java.util.Locale;
 import java.util.OptionalDouble;
 
 public record RoundSummary(String roundLabel, String scoreLine, RoundAnalytics.Stats stats, boolean markedFairways,
-                           SavedCourse generatedCourse, FeaturedResult featuredResult) {
+                           SavedCourse generatedCourse, FeaturedResult featuredResult, Rematch rematch) {
     public RoundSummary(String roundLabel, String scoreLine, RoundAnalytics.Stats stats, boolean markedFairways) {
-        this(roundLabel, scoreLine, stats, markedFairways, null, null);
+        this(roundLabel, scoreLine, stats, markedFairways, null, null, null);
     }
+    public RoundSummary(String roundLabel, String scoreLine, RoundAnalytics.Stats stats, boolean markedFairways,
+                        SavedCourse generatedCourse, FeaturedResult featuredResult) {
+        this(roundLabel, scoreLine, stats, markedFairways, generatedCourse, featuredResult, null);
+    }
+    public record Rematch(RoundFormat format, boolean privateLobby, boolean libraryReplay) {}
     public record Metric(String name, String value) {}
     public record FeaturedResult(LocalDate week, String weeklyResult, String personalResult) {}
 

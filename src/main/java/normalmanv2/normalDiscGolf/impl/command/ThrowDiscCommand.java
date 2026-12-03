@@ -2,7 +2,7 @@ package normalmanv2.normalDiscGolf.impl.command;
 
 import normalmanv2.normalDiscGolf.api.round.GameRound;
 import normalmanv2.normalDiscGolf.api.disc.DiscType;
-import normalmanv2.normalDiscGolf.common.command.AbstractCommand;
+import normalmanv2.normalDiscGolf.common.command.PluginCommandHandler;
 import normalmanv2.normalDiscGolf.common.disc.DiscImpl;
 import normalmanv2.normalDiscGolf.common.mechanic.ThrowMechanicImpl;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
@@ -20,12 +20,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.stream.Stream;
 
-public class ThrowDiscCommand extends AbstractCommand {
+public class ThrowDiscCommand implements PluginCommandHandler {
 
     private final Plugin plugin;
 
-    public ThrowDiscCommand(String command, String[] aliases, String description, String permission, Plugin plugin) {
-        super(command, aliases, description, permission);
+    public ThrowDiscCommand(Plugin plugin) {
         this.plugin = plugin;
     }
 
@@ -33,6 +32,10 @@ public class ThrowDiscCommand extends AbstractCommand {
     public void execute(CommandSender sender, String[] args) {
         if (!(sender instanceof Player player)) {
             sender.sendMessage("Only players can throw discs.");
+            return;
+        }
+        if (args.length > 2) {
+            player.sendMessage(ChatColor.YELLOW + "Use /throwdisc [disc] [backhand|forehand].");
             return;
         }
 
@@ -100,8 +103,9 @@ public class ThrowDiscCommand extends AbstractCommand {
     }
 
     @Override
-    public List<String> onTabComplete(CommandSender sender, String[] args) {
-        if (args.length == 1 && sender instanceof Player player && findActiveRound(player) instanceof RoundImpl round) {
+    public List<String> suggestions(CommandSender sender, String[] args) {
+        if (!(sender instanceof Player player)) return List.of();
+        if (args.length == 1 && findActiveRound(player) instanceof RoundImpl round) {
             var ordinary = round.play().throwableDiscs(player.getUniqueId()).stream().map(DiscModel::id);
             if (round instanceof ArcadeRound arcade)
                 return Stream.concat(ordinary, ArcadeDisc.all().stream().filter(disc -> arcade.remaining(player.getUniqueId(), disc) > 0)
@@ -110,7 +114,7 @@ public class ThrowDiscCommand extends AbstractCommand {
         }
 
         if (args.length == 2) {
-            return List.of("backhand", "forehand");
+            return List.copyOf(NDGManager.getInstance().getThrowTechniqueRegistry().getBackingMap().keySet());
         }
 
         return List.of();

@@ -72,6 +72,11 @@ public final class CourseLibraryMenu extends InventoryGUI {
             ShopItems.navigate(player, getInventory(), () -> ClubhouseMenu.open(player));
         } else if (left && slot == 46) {
             ShopItems.navigate(player, getInventory(), () -> player.performCommand("ndg featured challenge"));
+        } else if (left && slot == 47) {
+            ShopItems.navigate(player, getInventory(), () -> {
+                player.closeInventory();
+                suggest(player, "Enter Friend Challenge Code", "/ndg friend preview ");
+            });
         } else if (left && slot == 48 && page > 0) {
             page--;
             render();
@@ -120,6 +125,8 @@ public final class CourseLibraryMenu extends InventoryGUI {
         menu.setItem(45, ShopItems.icon(Material.ARROW, ChatColor.YELLOW + "Back to Clubhouse"));
         menu.setItem(46, ShopItems.icon(Material.CLOCK, ChatColor.AQUA + "Featured Challenge",
                 ChatColor.GRAY + "Play this week's pinned layout and chase your best."));
+        menu.setItem(47, ShopItems.icon(Material.FEATHER, ChatColor.AQUA + "Enter Friend Challenge Code",
+                ChatColor.GRAY + "Preview a friend's saved card"));
         if (page > 0) menu.setItem(48, ShopItems.icon(Material.ARROW, ChatColor.YELLOW + "Previous Page"));
         if (page + 1 < pages()) menu.setItem(50, ShopItems.icon(Material.ARROW, ChatColor.YELLOW + "Next Page"));
         menu.setItem(51, ShopItems.icon(Material.FIREWORK_STAR, ChatColor.GOLD + (favoritesOnly ? "Show All Courses" : "Show Favorites")));

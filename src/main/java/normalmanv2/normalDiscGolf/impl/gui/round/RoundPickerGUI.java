@@ -17,8 +17,15 @@ import org.bukkit.inventory.Inventory;
 import java.util.function.Consumer;
 
 public final class RoundPickerGUI extends InventoryGUI {
+    private final boolean privateLobby;
+
     public RoundPickerGUI() {
+        this(false);
+    }
+
+    public RoundPickerGUI(boolean privateLobby) {
         super(MenuSkin.ROUNDS);
+        this.privateLobby = privateLobby;
         addButton(4, new Button(new ItemBuilder(Material.SPRUCE_SIGN).setDisplayName("&6Clubhouse")
                 .setLore("&7Pro shop, Daily leaderboard, and practice.").build()) {
             @Override public void onClick(InventoryClickEvent event) {
@@ -57,7 +64,7 @@ public final class RoundPickerGUI extends InventoryGUI {
                     if (scheduled || leaderboard) {
                         player.closeInventory();
                         player.performCommand(scheduled ? "ndg tournament" : "ndg daily");
-                    } else NDGManager.getInstance().getGuiManager().openGUI(new CourseLobbiesGUI(format), player);
+                    } else NDGManager.getInstance().getGuiManager().openGUI(new CourseLobbiesGUI(format, privateLobby), player);
                 });
             }
         });

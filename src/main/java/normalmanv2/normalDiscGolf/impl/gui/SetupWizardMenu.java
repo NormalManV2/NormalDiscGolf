@@ -104,6 +104,8 @@ public final class SetupWizardMenu extends InventoryGUI {
             case INVALID -> "Course defaults saved. Use Check Config to resolve validation errors.";
         };
         player.sendMessage((outcome == SetupWizard.SaveResult.ACTIVE ? ChatColor.GREEN : ChatColor.YELLOW) + message);
+        choices = wizard.choices(plugin.adminSettings().read());
+        refresh();
     }
 
     private void test(Player player) throws IOException {
@@ -145,12 +147,20 @@ public final class SetupWizardMenu extends InventoryGUI {
             for (var terrain : CourseTerrain.values())
                 menu.setItem(10 + terrain.ordinal(), terrainIcon(terrain.id(), terrain.label()));
         } else {
+            String preset = choices.profile().isEmpty() ? "Server default course" : "Default preset • " + choices.profile();
+            if (choices.missingProfile()) {
+                preset = "Default preset is missing";
+                if (choices.profile().matches("[A-Za-z0-9_-]{1,48}")) preset += " • " + choices.profile();
+            }
             menu.setItem(4, ShopItems.icon(Material.COMPASS, ChatColor.GOLD + "First-run Setup Wizard",
-                    ChatColor.GRAY + (choices.profile().isEmpty() ? "Server default course" : "Default preset • " + choices.profile())));
+                    (choices.missingProfile() ? ChatColor.YELLOW : ChatColor.GRAY) + preset));
             menu.setItem(10, ShopItems.icon(Material.WRITTEN_BOOK, ChatColor.AQUA + "Default Course Length",
                     ChatColor.GRAY + Integer.toString(choices.holes()) + (choices.holes() == 1 ? " hole" : " holes")));
             menu.setItem(12, ShopItems.icon(Material.MAP, ChatColor.AQUA + "Default Terrain", ChatColor.GRAY + terrainLabel()));
-            menu.setItem(14, ShopItems.icon(Material.EMERALD, ChatColor.GREEN + "Save Course Defaults"));
+            menu.setItem(14, choices.missingProfile()
+                    ? ShopItems.icon(Material.EMERALD, ChatColor.GREEN + "Save Base Course Defaults",
+                        ChatColor.GRAY + "Clear the missing default preset and use these base settings")
+                    : ShopItems.icon(Material.EMERALD, ChatColor.GREEN + "Save Course Defaults"));
             menu.setItem(20, ShopItems.icon(Material.PAPER, ChatColor.AQUA + "Set HTTPS Pack URL",
                     ChatColor.GRAY + "Upload NormalDiscGolfPack.zip to your host"));
             menu.setItem(22, ShopItems.icon(Material.SPYGLASS, ChatColor.AQUA + "Verify HTTPS Pack",

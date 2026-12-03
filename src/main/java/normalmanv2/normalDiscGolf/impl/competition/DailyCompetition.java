@@ -109,7 +109,8 @@ public final class DailyCompetition {
             if (archetypes.isEmpty() || archetypes.size() != archetypeNames.size())
                 throw new IllegalArgumentException("Invalid hole archetypes");
             var generation = new CourseGenerationSettings(terrain, yaml.getInt("elevation"), yaml.getInt("fairway-width"),
-                    yaml.getDouble("obstacle-density"), yaml.getDouble("hazard-density"), archetypes);
+                    yaml.getDouble("obstacle-density"), yaml.getDouble("hazard-density"), archetypes,
+                    yaml.getDouble("distance-scale", CourseGenerationSettings.DEFAULT_DISTANCE_SCALE));
             var course = new DailyCourse.Definition(date, yaml.getLong("seed"), holes, generation, yaml.getBoolean("wind"), strokeLimit);
             var section = yaml.getConfigurationSection("scores");
             Map<UUID, StrokeStandings.Entry> entries = new HashMap<>();
@@ -142,6 +143,8 @@ public final class DailyCompetition {
         yaml.set("fairway-width", generation.fairwayWidth());
         yaml.set("obstacle-density", generation.obstacleDensity());
         yaml.set("hazard-density", generation.hazardDensity());
+        if (generation.distanceScale() != CourseGenerationSettings.DEFAULT_DISTANCE_SCALE)
+            yaml.set("distance-scale", generation.distanceScale());
         yaml.set("archetypes", generation.archetypes().stream().map(HoleArchetype::name).toList());
         for (var row : board.standings()) {
             var entry = row.entry();

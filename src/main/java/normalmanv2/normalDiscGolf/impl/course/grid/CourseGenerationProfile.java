@@ -59,6 +59,8 @@ public final class CourseGenerationProfile {
 
     public String label() {
         if (id == null) return "Server Default";
+        String label = overrides.getString("label", "").strip();
+        if (!label.isEmpty()) return label;
         String title = WORD_SEPARATOR.splitAsStream(id)
                 .filter(part -> !part.isEmpty())
                 .map(part -> part.substring(0, 1).toUpperCase(Locale.ROOT) + part.substring(1))
@@ -66,7 +68,11 @@ public final class CourseGenerationProfile {
         return title.isEmpty() ? id : title;
     }
 
+    public String description() { return overrides.getString("description", "").strip(); }
+
     public int holes() { return Bounds.clamp(source("holes").getInt("holes", 18), 1, 18); }
+
+    public boolean mandatoryRoutes() { return source("mandatory-routes").getBoolean("mandatory-routes", true); }
 
     public Long fixedSeed() {
         return "fixed".equalsIgnoreCase(source("seed-mode").getString("seed-mode", "random"))
@@ -98,11 +104,24 @@ public final class CourseGenerationProfile {
         if (archetypes.isEmpty()) archetypes = base.getStringList(prefix + "archetypes");
         if (archetypes.isEmpty()) archetypes = base.getStringList("archetypes");
         return new CourseGenerationSettings(terrain,
-                source(prefix + "elevation").getInt(prefix + "elevation", terrain.elevation),
-                source(prefix + "fairway-width").getInt(prefix + "fairway-width", terrain.fairwayWidth),
-                source(prefix + "obstacle-density").getDouble(prefix + "obstacle-density", terrain.obstacles),
-                source(prefix + "hazard-density").getDouble(prefix + "hazard-density", terrain.hazards),
-                archetypes.stream().map(HoleArchetype::parse).filter(Objects::nonNull).distinct().toList());
+                (int) terrainNumber(prefix, "elevation", terrain.elevation),
+                (int) terrainNumber(prefix, "fairway-width", terrain.fairwayWidth),
+                terrainNumber(prefix, "obstacle-density", terrain.obstacles),
+                terrainNumber(prefix, "hazard-density", terrain.hazards),
+                archetypes.stream().map(HoleArchetype::parse).filter(Objects::nonNull).distinct().toList(),
+                terrainNumber(prefix, "distance-scale", CourseGenerationSettings.DEFAULT_DISTANCE_SCALE));
+    }
+
+    private double terrainNumber(String prefix, String key, double fallback) {
+        String terrainKey = prefix + key;
+        // File values take priority over bundled defaults, including optional base-wide settings.
+        for (var section : List.of(overrides, base)) {
+            if (section.contains(terrainKey, true)) return section.getDouble(terrainKey, fallback);
+            if (section.contains(key, true)) return section.getDouble(key, fallback);
+            if (section.contains(terrainKey)) return section.getDouble(terrainKey, fallback);
+            if (section.contains(key)) return section.getDouble(key, fallback);
+        }
+        return fallback;
     }
 
     private ConfigurationSection source(String key) { return overrides.contains(key) ? overrides : base; }

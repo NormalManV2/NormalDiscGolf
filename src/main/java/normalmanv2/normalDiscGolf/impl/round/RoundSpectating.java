@@ -3,17 +3,18 @@ package normalmanv2.normalDiscGolf.impl.round;
 import normalmanv2.normalDiscGolf.impl.util.BukkitCompatibility;
 import normalmanv2.normalDiscGolf.impl.util.Bounds;
 import normalmanv2.normalDiscGolf.NormalDiscGolfPlugin;
+import normalmanv2.normalDiscGolf.impl.admin.DiagnosticReports.RoundEvent;
+import normalmanv2.normalDiscGolf.impl.admin.DiagnosticReports.Stage;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
+import normalmanv2.normalDiscGolf.impl.disc.DiscImpactEffects;
+import normalmanv2.normalDiscGolf.impl.disc.DiscModel;
+import normalmanv2.normalDiscGolf.impl.disc.DiscRenderer;
 import normalmanv2.normalDiscGolf.impl.disc.ShotSetup.Stance;
 import normalmanv2.normalDiscGolf.impl.player.score.ScoreCard;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
-import org.bukkit.Color;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
-import org.bukkit.Particle;
-import org.bukkit.Sound;
-import org.bukkit.entity.Display;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -36,12 +37,14 @@ public final class RoundSpectating {
     private final Set<UUID> replayOptOut = new HashSet<>();
     private final DiscFollowCamera camera;
     private ItemStack liveItem;
-    private List<Location> liveFrames;
+    private List<DiscRenderer.Frame> liveFrames;
+    private DiscModel liveModel;
+    private boolean liveNight;
     private boolean live;
     private ItemDisplay replayDisc;
     private BukkitTask replayTask;
 
-    record Clip(ItemStack item, List<Location> frames, boolean putt) {}
+    record Clip(ItemStack item, List<DiscRenderer.Frame> frames, boolean putt, DiscModel model, boolean night) {}
     RoundSpectating(RoundImpl round) {
         this.round = round;
         this.camera = new DiscFollowCamera(id -> NDGManager.getInstance().getPlayerSessionManager()
@@ -79,14 +82,18 @@ public final class RoundSpectating {
         }
     }
 
-    public void beginFlight(Player thrower, ItemDisplay disc) {
+    public void beginFlight(Player thrower, ItemDisplay disc, DiscRenderer.Frame frame, DiscModel model, boolean night) {
         live = true;
-        Location discPosition = disc.getLocation();
+        Location discPosition = frame.position();
         camera.start(discPosition, thrower.getLocation().getDirection(), false);
-        if (replaysAvailable()) liveItem = disc.getItemStack().clone();
+        if (replaysAvailable()) {
+            liveItem = disc.getItemStack().clone();
+            liveModel = model;
+            liveNight = night;
+        }
         if (liveItem != null || round.play().ghosts() != null) {
             liveFrames = new ArrayList<>();
-            liveFrames.add(discPosition.clone());
+            liveFrames.add(frame);
         }
         if (cameraAvailable()) {
             for (UUID id : following) {
@@ -96,20 +103,22 @@ public final class RoundSpectating {
         }
     }
 
-    public void flightFrame(Location position) {
+    public void flightFrame(DiscRenderer.Frame frame) {
         if (!live) return;
         if (liveFrames != null) {
-            if (liveFrames.size() < MAX_FRAMES) liveFrames.add(position.clone());
+            if (liveFrames.size() < MAX_FRAMES) liveFrames.add(frame);
             else liveFrames = null;
         }
-        camera.move(position);
+        camera.move(frame.position());
     }
 
-    List<Location> recordedFrames() { return liveFrames == null ? List.of() : liveFrames; }
+    List<Location> recordedFrames() {
+        return liveFrames == null ? List.of() : liveFrames.stream().map(DiscRenderer.Frame::position).toList();
+    }
 
     Clip finishFlight(Stance stance, boolean goal) {
         Clip clip = goal && liveItem != null && liveFrames != null && liveFrames.size() > 1
-                ? new Clip(liveItem, List.copyOf(liveFrames), stance == Stance.PUTT) : null;
+                ? new Clip(liveItem, List.copyOf(liveFrames), stance == Stance.PUTT, liveModel, liveNight) : null;
         abortFlight();
         return clip;
     }
@@ -119,6 +128,7 @@ public final class RoundSpectating {
         camera.close();
         live = false;
         liveItem = null;
+        liveModel = null;
         liveFrames = null;
     }
 
@@ -128,9 +138,20 @@ public final class RoundSpectating {
         minimum = Double.isFinite(minimum) ? Bounds.clamp(minimum, 1, 15) : 10;
         if (!basket.ace() && (!clip.putt() || basket.distance() < minimum)) return false;
         String highlight = basket.ace() ? "Ace!" : "Long putt (" + Math.round(basket.distance()) + " blocks)";
-        List<Location> frames = clip.frames();
-        Location discPosition = frames.get(0);
-        camera.start(discPosition, frames.get(1).toVector().subtract(discPosition.toVector()), true);
+        try {
+            return startReplay(scorer, highlight, clip, finished);
+        } catch (RuntimeException failure) {
+            plugin().diagnosticReports().noteRoundEvent(round, RoundEvent.REPLAY_FAILED, Stage.REPLAY);
+            plugin().getLogger().log(Level.WARNING, "Could not start replay in " + round.getId(), failure);
+            stopReplay();
+            return false;
+        }
+    }
+
+    private boolean startReplay(Player scorer, String highlight, Clip clip, Runnable finished) {
+        var frames = clip.frames();
+        Location discPosition = frames.get(0).position();
+        camera.start(discPosition, frames.get(1).position().toVector().subtract(discPosition.toVector()), true);
         for (var team : round.getTeams()) for (UUID id : team.getTeamMembers()) {
             Player player = Bukkit.getPlayer(id);
             if (player != null && watchesReplays(id) && attach(player)) {
@@ -141,32 +162,28 @@ public final class RoundSpectating {
         if (!camera.hasViewers()) return false;
         replayDisc = BukkitCompatibility.spawn(discPosition, ItemDisplay.class, display -> {
             display.setItemStack(clip.item());
-            display.setBillboard(Display.Billboard.CENTER);
-            display.setBrightness(new Display.Brightness(15, 15));
-            display.setGlowColorOverride(Color.AQUA);
-            display.setGlowing(true);
-            BukkitCompatibility.teleportDuration(display, 1);
             display.setPersistent(false);
         });
-        int duration = Bounds.clamp(frames.size() - 1, 20, 60);
+        var renderer = new DiscRenderer(replayDisc, clip.model(), clip.night(), plugin().getConfig());
+        renderer.show(frames.get(0));
+        int duration = Math.min(frames.size() - 1, 60);
         replayTask = new BukkitRunnable() {
             private int elapsed;
 
             @Override public void run() {
                 if (round.isOver()) { dispose(); return; }
                 try {
-                    Location position = frameAt(frames, Math.min(++elapsed, duration) / (double) duration);
-                    camera.move(position);
-                    if (camera.hasViewers() && elapsed < duration + END_HOLD_TICKS) {
-                        if (elapsed <= duration) {
-                            replayDisc.teleport(position);
-                            position.getWorld().spawnParticle(Particle.END_ROD, position, 1, 0, 0, 0, 0);
-                        }
+                    var frame = frameAt(frames, Math.min(++elapsed, duration) / (double) duration);
+                    if (elapsed <= duration && camera.hasViewers() && renderer.show(frame)) {
+                        Location position = frame.position();
+                        camera.move(position);
                         if (elapsed == duration)
-                            position.getWorld().playSound(position, Sound.BLOCK_CHAIN_HIT, .8f, 1.35f);
-                        return;
+                            DiscImpactEffects.basket(position);
+                        if (camera.hasViewers()) return;
                     }
+                    if (elapsed > duration && elapsed < duration + END_HOLD_TICKS && camera.hasViewers()) return;
                 } catch (RuntimeException failure) {
+                    plugin().diagnosticReports().noteRoundEvent(round, RoundEvent.REPLAY_FAILED, Stage.REPLAY);
                     plugin().getLogger().log(Level.WARNING, "Could not play replay in " + round.getId(), failure);
                 }
                 stopReplay();
@@ -176,21 +193,28 @@ public final class RoundSpectating {
         return true;
     }
 
-    private static Location frameAt(List<Location> frames, double fraction) {
+    private static DiscRenderer.Frame frameAt(List<DiscRenderer.Frame> frames, double fraction) {
         double index = fraction * (frames.size() - 1);
         int first = (int) index;
-        Location from = frames.get(first);
-        Location to = frames.get(Math.min(first + 1, frames.size() - 1));
-        return from.clone().add(to.toVector().subtract(from.toVector()).multiply(index - first));
+        return frames.get(first).interpolate(frames.get(Math.min(first + 1, frames.size() - 1)), index - first);
     }
 
     private boolean attach(Player player) {
-        if (player.getGameMode() != GameMode.ADVENTURE || !camera.attach(player)) return false;
+        if (RoundPresentation.isPreviewing(player)
+                || (player.getGameMode() != GameMode.ADVENTURE && player.getGameMode() != GameMode.SPECTATOR)
+                || !camera.attach(player)) return false;
         if (live) player.sendMessage(ChatColor.GRAY + "Disc camera attached. Sneak or use /ndg skip to exit.");
         return true;
     }
 
     public void skip(UUID id) { camera.skip(id); }
+
+    void resume(Player player) {
+        UUID id = player.getUniqueId();
+        if (live && cameraAvailable() && follows(id)) attach(player);
+        else if (replaying() && watchesReplays(id) && attach(player))
+            player.sendMessage(ChatColor.AQUA + "Rejoined the instant replay.");
+    }
 
     void removePlayer(UUID id) {
         skip(id);

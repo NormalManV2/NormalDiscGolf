@@ -4,6 +4,8 @@ A multiplayer Minecraft disc-golf plugin with recreational FFA, alternate-shot, 
 
 NormalDiscGolf is available under the terms in [LICENSE](LICENSE).
 
+See the [release and staging guide](RELEASING.md) for candidate packaging, upgrade checks, and hosted sign-off.
+
 ## Build and install
 
 Use Java 21 and run `./gradlew build` to build `build/libs/NormalDiscGolf-1.0-SNAPSHOT-all.jar`. The plugin compiles to Java 17 bytecode against the 1.19.4 Bukkit API. Drop the same jar into `plugins` on Paper 1.19.4 with Java 17, Paper 1.21.8 with Java 21, or Paper 26.3 with Java 25. NDG creates its configuration, resource pack, and clubhouse automatically. WorldEdit is optional for schematic integration. Install a WorldEdit release that supports your Minecraft server version if you use schematics.
@@ -45,7 +47,7 @@ For a shorter default round, set `course.holes` to `6`. To create a preset, star
 
 Use **Export Diagnostics** from `/ndg admin` or run `/ndg admin diagnostics` in game or from the console. The JSON file appears under `plugins/NormalDiscGolf/diagnostics/`. It includes the plugin, Java, and server versions, the effective seed and preset for generated courses, the pack checksum and anonymous client outcomes, and NDG warning and error locations from the current server session. Failed course preparations remain in the recent course history after players return to the lobby.
 
-The report summarizes errors by timestamp, severity, exception type, and NDG code location. Pack delivery and player counts use aggregate statuses. An admin can attach the file to a bug report with the steps that triggered the issue.
+The report summarizes errors by timestamp, severity, exception type, and NDG code location. Round entries include preparation time, visibility, disconnects, reconnects, grace expirations, and failed handoffs where applicable. Round events omit player names and IDs. Pack delivery and player counts use aggregate statuses. An admin can attach the file to a bug report with the steps that triggered the issue.
 
 ### Backups and upgrades
 
@@ -98,16 +100,21 @@ For a restore, open the preview, review the affected files, and use the displaye
 
 ## Play
 
+- Use `/ndg help` to find command topics or `/ndg help queue` for the queue syntax. Tab completion shows actions available to you. Server admins can use `ndg help server` from the console.
 - Use `/ndg party invite <player>` and have friends run `/ndg party accept`. The leader runs `/ndg queue ffa`, `/ndg queue doubles`, or `/ndg queue match`. Mixed rating divisions can play together.
 - Open `/ndg menu` and select a mode to see its open lobbies. Each lobby shows the terrain, course seed, hole count, players queued, and preparation status. Choose a lobby to join it or use **Quick Join** to fill an open lobby first. Use **New Lobby** or select a terrain to start a separate queue. The terrain choices follow the server's course settings.
 - Your current lobby is marked in the browser. Choose another lobby or **New Lobby** to move your place in the queue. Party leaders can move the whole party. If the destination fills or closes, everyone keeps their previous place.
+- Set **New lobbies** to **Private** in the lobby browser to play with your current party, or use `/ndg queue ffa new private`. You can add a terrain and preset after `private`. Public lobbies appear in the browser and use the 15-second default countdown. Private lobbies use 3 seconds once the course is ready. Private Doubles needs two complete teams, and private Match Play and Elimination need two players. Admins can adjust both countdowns.
+- For a private lobby, open `/ndg lobby` to see the course status and who's ready. The lobby creator starts marked ready. Other players can mark themselves ready while the course builds. Once the course and party are ready, the countdown starts and the leader can select **Start Now**.
+- If you disconnect mid-round, rejoin within 60 seconds to keep your spot. You'll aim again from the same lie if you disconnected before release. A released disc finishes its flight and counts normally. The turn clock pauses when the card needs your throw or lie decision. Admins can change `reconnect-grace-seconds`.
+- After a generated recreational round, the summary offers **Replay This Layout** and **Roll a New Course**. Both keep the mode, terrain, preset settings and hole count. The second option generates a different seed. The party leader can queue the current party and change visibility in the summary, or use `/ndg rematch <same|new> [public|private]`.
 - Open **Disc Golf Guide** from the round picker or clubhouse, or use `/ndg guide`. It explains aim, timing, camera and lie controls and links to practice, your bag, and the Daily Course.
 - New players get an optional **Putting Lesson** at the clubhouse. A starter putter and a four-block tee let them practice aiming, locking power, and releasing on green. After the putt they can retry or open the round picker. Complete the lesson or use `/ndg guide skip` to dismiss the invitation. Replay it anytime from **Putting Lesson** in `/ndg guide`.
 - FFA allows up to eight players and can start solo after the queue countdown. Doubles requires at least two complete teams. Parties of four form two teams; parties of two remain teammates.
 - Course preparation starts while players are queued. Lobbies stay open during preparation, and a bar shows progress. Each generated hole opens with a six-second flyover. Follow the gold dots along the fairway, check the color-coded hazard cue, and look for the light above the basket. Sneak or use `/ndg skip` to skip it.
 - Choose a putter, midrange, or driver from the hotbar. Right-click to start the power meter, aim, then click to release. Swap hands (normally F) to switch backhand/forehand.
 - Sneak + swap hands cycles flat, hyzer, and anhyzer, including while aiming. Hyzer banks with the disc's fade, and anhyzer banks the other way.
-- The short dotted aiming line shows the center of the predicted path. Use `/ndg shot preview off` to hide it.
+- The aiming preview uses teal dashes for flight and gold for bounces, skips, and rolls. A reticle and distance tag mark the predicted lie, basket hit, or hazard. The tag appears when the preview can trace all the way to an outcome. Use `/ndg shot preview off` to hide the preview.
 - Open **Shot Setup** from the round disc bag or run `/ndg shot menu` to pick a stance, cycle your release angle, toggle timing and flight preview, and check the hole's wind. Opening Shot Setup closes an active aim meter and keeps your lie and turn.
 - Use `/ndg shot stance putt` for shorter, straighter throws and finer power increments with a putter inside 15 blocks. Use `/ndg shot stance normal` when you want a full throw.
 - Shallow, fast throws can skip off grass or stone. Steeper shots slide, sand stops them sooner, and a hit off the side of a tree trunk can kick the disc away. The next lie uses the final resting point.
@@ -121,12 +128,13 @@ For a restore, open the preview, review the affected files, and use the displaye
 - After a throw, your chat shows release quality, horizontal distance, and the next lie with the distance to the basket. Penalty throws show the previous lie. Doubles modes that compare two attempts show the candidate lie until the team result is decided.
 - Throw from your recorded lie. The compass or `/ndg lie` returns you there. Only the selected player may release a shot, and only one disc can fly at a time.
 - On marked Mossgate and Sandstone Gate holes, send the disc through the gold opening toward the basket. A disc that stops short can try again. A disc that passes outside or above the opening adds one penalty stroke and moves the next lie to the aqua drop zone. The tee sign and flyover show both markers. In Best Shot and Worst Shot Doubles, the selected attempt determines the team's gate progress and penalty.
-- Doubles alternates throwers after every shot and shares a lie and scorecard. Water and out-of-bounds shots add one penalty and replay the previous lie.
-- The sidebar shows hole, par, distance, strokes, score, active player, remaining time, and standings. Use the hotbar book or `/ndg score` for the live scorecard. Hover over a numbered hole tile to see its par, strokes, and result. Use `/ndg score text` for the chat view.
+- Doubles alternates throwers after every shot and shares a lie and scorecard. In Doubles, Best Shot, and Worst Shot, the active thrower plays in Adventure mode and the other players spectate. Water and out-of-bounds shots add one penalty and replay the previous lie.
+- The sidebar shows hole, par, distance, strokes, score, active player, remaining time, and standings. On your turn, the shot HUD shows the disc you're holding, release angle, and wind relative to where you're aiming. Use the hotbar book or `/ndg score` for the live scorecard. Hover over a numbered hole tile to see its par, strokes, and result. Use `/ndg score text` for the chat view.
 - `/ndg concede` finishes the current hole at the stroke limit on your team's turn. `/ndg quit` forfeits the round. Disconnects forfeit the departing player's membership; remaining players continue.
 - Turns time out after 90 seconds; the default maximum is 12 strokes per hole. Both are configurable. A timeout records the hole at the stroke limit.
 - After the last hole, standings are announced and original inventory, location, game mode, scoreboard, and player state are restored. Generated course worlds are unloaded and removed.
 - A basket plays a layered chain sound and a ripple of sparks. On an ace, the whole card gets a callout and a chime before the instant replay. Equipped score decals also play at the basket.
+- While aiming, the meter shows the release angle and aim-relative wind. When the preview reaches an endpoint, a white ring marks where the disc is expected to stop, green marks a basket, and orange marks a hazard.
 - Resolved throws earn skill XP. Holing out earns bonus accuracy, form, and technique XP. Longer discs give more power XP, and penalty shots give a small amount of practice XP. Use `/ndg profile` to see progress. Higher Power increases launch speed, Accuracy tightens release spread, and Form preserves speed and softens early turn on standard throws. Backhand and Forehand levels ease late fade for their respective throws.
 
 ## Match Play
@@ -241,30 +249,34 @@ The themed tee boards show the hole number, par, distance, and opening shot. Fol
 
 ### Reusable course profiles
 
-Set `course.mandatory-routes: false` to skip gates when creating new procedural rounds. The Course Library saves the gate rule with new layouts that use it, so existing shared layouts and their records keep their original rules.
+Set `mandatory-routes: false` under `course` or in a specific preset to skip gates on eligible Woodland and Desert holes. The Course Library saves the gate rule and distance multiplier with each layout, so changing a preset leaves its previously saved layouts, ghosts, and records intact.
 
 In `plugins/NormalDiscGolf/config.yml`, add a profile under `course.profiles` and restart. Use letters, numbers, hyphens, or underscores in the name. The bundled config includes `desert-canyon` and `sky-islands` as starting points. Set `course.profile` if you also want one of the presets to be the server default.
 
-Open `/ndg menu`, pick a mode, and select **New [Terrain] Lobby**. When compatible presets are available, each choice shows the hole count, seed policy, and terrain settings. A terrain appears if a selectable preset or the server default offers it. If the server default is the only option, the terrain button queues it immediately. Set `lobby-selectable: false` inside a preset to keep it out of the picker and direct queue commands. Quick Join can join any open lobby for the selected mode and uses the server default if it creates one. To create a specific lobby directly, use `/ndg queue <mode> new <terrain> <preset>`.
+Open `/ndg menu`, pick a mode, and select **New [Terrain] Lobby**. Hover over a preset to see its description, hole count, seed policy, distance multiplier, and applicable terrain settings. A terrain appears if a selectable preset or the server default offers it. If the server default is the only option, the terrain button queues it immediately. Set `lobby-selectable: false` inside a preset to keep it out of the picker and direct queue commands. Quick Join can join any open lobby for the selected mode and uses the server default if it creates one. To create a specific lobby directly, use `/ndg queue <mode> new <terrain> <preset>`.
 
 ```yaml
 course:
   profile: sky-quick
   profiles:
     sky-quick:
+      label: "Sky Short Tees"
+      description: "Short carries with wider landing areas."
       holes: 3
       terrain: sky
-      seed-mode: random
-      terrains:
-        sky:
-          elevation: 12
-          fairway-width: 18
-          obstacle-density: 0.40
-          hazard-density: 0.30
-          archetypes: [air-shot, island-green, elevated-basket]
+      distance-scale: 0.80
+      elevation: 12
+      fairway-width: 20
+      obstacle-density: 0.30
+      hazard-density: 0.25
+      archetypes: [air-shot, island-green, elevated-basket]
 ```
 
-Omitted parameters inherit the base `course` settings. Profiles can also set `terrain: random` with `enabled-terrains`, or use `seed-mode: fixed` with a specific `seed` to replay the same layout. For archetypes, a profile's terrain-specific list takes precedence over its shared list. Set `course.profile: ""` to return to the base settings.
+Use `distance-scale` from `0.65` to `1.35`. The default is `1.0`. Try `0.80` for a shorter course or `1.25` for longer drives. The same scale can produce different distances across holes. The generator keeps room for approaches and hazards within each hole's existing footprint. Parkland adjusts in 16-block tile increments. Ace Race, Closest to Pin, and the Daily Course still use their short layouts.
+
+For a mixed-terrain preset, set `terrain: random` and list the options in `enabled-terrains`. Set shared controls directly under the preset, then use keys such as `terrains.sky.distance-scale` for exceptions. Terrain controls resolve in this order: the preset's terrain override, the preset's shared setting, the base terrain override, and the base course setting. Parkland uses its original tile-based terrain, with support for distance scaling. Set `course.profile: ""` to return to base settings.
+
+To tune a preset from the server console or in game, use `/ndg admin set course.profiles.sky-quick.distance-scale 0.80`, review it with `/ndg admin check`, and apply it with `/ndg admin apply`. A fixed seed lets you compare the effect on the same hole layouts before switching back to random seeds.
 
 The server default profile's terrain settings also apply to newly generated Daily and weekly courses. Those events keep their own hole counts and seeds. Ace Race and Closest to Pin keep their mode-specific hole counts and short tees. Profiles apply to procedural courses, and saved custom courses use their authored layouts.
 
@@ -311,7 +323,9 @@ In `config.yml`, `course-events.enabled` controls the feature and `chance-percen
 
 Use `/ndg camera on` during a round to follow the disc from behind, including when someone else throws. The live camera starts off for each player. Sneak or use `/ndg skip` to return to your position for the current shot. Use `/ndg camera off` to stop following future throws.
 
-After an ace or a successful long putt in putting stance, players in the round see the recorded shot before play resumes. The replay uses the original disc and flight path. Sneak or use `/ndg skip` to leave a replay while others keep watching. Use `/ndg replay off` to opt out for the rest of the round, or `/ndg replay on` to opt back in.
+After an ace or a successful long putt in putting stance, players in the round see the recorded shot before play resumes. The replay uses the original disc, spin, bank, and flight path. Sneak or use `/ndg skip` to leave a replay while others keep watching. Use `/ndg replay off` to opt out for the rest of the round, or `/ndg replay on` to opt back in.
+
+Pack-enabled discs use the same animated models in practice and rounds. The default `flight.trail: disc-color` leaves mint dashes with a disc-colored accent in the air and gold dashes along the ground. Set it to `classic` for end-rod particles or `off` to hide the trail. Gold fans mark skips, bark flecks mark tree hits, mint reticles mark grounded finishes, and green chain pulses mark baskets. The particle effects work on vanilla clients.
 
 Server owners can enable each feature independently under `spectating` in `config.yml`. The default `long-putt-blocks` threshold is 10 horizontal blocks, with a supported range of 1–15. Aces qualify regardless of distance.
 
@@ -390,6 +404,8 @@ NDG builds a timber clubhouse near the overworld spawn on first startup. Open **
 - The **Daily Leaderboard** panel shows today's top three scores. Right-click it for full standings and a queue shortcut. The **Play a Round** and **Course Library** panels open their menus directly.
 - Right-click **Practice** or use `/ndg practice` to choose a loaner disc and a tee. The putting green offers 4-, 8-, and 12-block putts. The Driving Lane has a 96-block target and distance markers. The Wooded Gap has a 44-block target and a low opening between the trees. Right-click a tee panel or use `/ndg practice tee <4|8|12|drive|gap>` to switch tees.
 - Lock power, then click on green to release. Use **Repeat from Current Tee** or `/ndg practice repeat` to aim again from the same lie. **Compare Last Two Throws** or `/ndg practice compare` shows your earlier path in aqua and latest path in gold, with each disc and distance in chat. Comparisons stay private and the two throws can use different loaner discs. Changing tees or leaving practice clears the comparison.
+- Choose **Putting Ladder** in Practice Lanes or run `/ndg practice ladder` for a six-putt challenge. Take two putts each from 4, 8, and 12 blocks with the starter putter. Use **Next Putt** after each result. Your best completed card is saved to your player profile, and you can replay the challenge from the scorecard.
+- Open **Range Target Challenge** or run `/ndg practice targets` for six marked drives across the Driving Lane and Wooded Gap. Score 5 points within 2 blocks, 3 within 5, and 1 within 9. Out-of-bounds throws score zero. Complete the card to save your personal best. Both practice lanes must be enabled.
 - Throws on the Driving Lane and Wooded Gap automatically follow the disc and return you to the tee when it lands. Sneak or use `/ndg skip` to return early. Use `/ndg camera off` outside a round to disable the range camera for your current login.
 - Practice keeps your inventory and queue position and awards no XP, credits, or scores. Use `/ndg practice leave` to end practice. The queue moves you into the round when it is ready. Set `clubhouse.practice-lanes: false` and restart to disable the two longer lanes.
 
@@ -400,7 +416,7 @@ NDG builds a timber clubhouse near the overworld spawn on first startup. Open **
 - **Daily challenges.** A new challenge starts at midnight UTC. Basket Hunt counts five baskets, Under Par counts two holes finished under par, and Back for More counts two rounds with a basket in each. The reward is paid automatically once that day when a completed round reaches the goal.
 - **Medals.** Earn six persistent medals with one-time credit rewards, from First Chains to Clean Nine. The clubhouse shows what each one takes.
 
-In doubles, teammates who throw share streak and daily progress. Personal baskets, aces, and distance records go to the player whose disc went in. Only completed rounds with a real basket count toward clubhouse progress. The extra credits use the same balance as the shop.
+In doubles, teammates who throw share streak and daily progress. Personal baskets, aces, and distance records go to the player whose disc went in. Daily Course, Arcade, Ace Race, Closest to Pin, and completed custom and saved-course rounds also count toward the daily challenge when you make a basket. The reward is added to your shop balance when the round ends.
 
 ## Course Library
 
@@ -440,6 +456,14 @@ Open **Course Records** in a saved, shared, or featured course's details to brow
 
 Once you have a ghost, open your live scorecard with the hotbar book or `/ndg score`. Each hole shows your ghost's target, and the footer lets you replay its throws on the current hole, show or hide the path, or compare scores. The `/ndg library ghost [play|on|off|compare]` commands work from the course as well. Only you see your ghost. Records and ghosts persist under `plugins/NormalDiscGolf/course-library/records/`.
 
+### Friend challenges, signature holes, and tours
+
+- From a saved course's details, choose **Record Friend Challenge** and hole out on every hole. Share the resulting eight-character code. Friends enter it in the Course Library or run `/ndg friend preview <code>` or `/ndg friend play <code>`. The code preserves the layout, scorecard, and flight paths. Use `/ndg friend ghost [play|on|off|compare]` to replay shots or compare strokes hole by hole.
+- Choose **Signature Holes** from a Featured Course preview. Left-click a hole for its records or right-click to play only that hole. Holed-out scores in the weekly Featured Challenge also count for the matching hole's record. `/ndg featured hole-ghost play` replays your best from that hole.
+- Open **Clubhouse Tour** in Featured Courses or run `/ndg tour`. Staff with `ndg.course.featured.manage` use `/ndg tour schedule <featured code> <featured code> <featured code>` to lock three distinct layouts for the next Friday, or the current weekend if it has started. Legs must finish between Friday 00:00 UTC and Monday 00:00 UTC. Play them in any order and across separate sessions. The lowest completed score for each leg counts toward the combined standings. Finish all three to earn the **Tour Laurel** score decal. Use `/ndg tour board <Friday date>` to revisit past standings and `/ndg tour claim <Friday date>` to retry a reward claim.
+
+These events use solo stroke play with starter discs, equal skills, and calm wind. The event files are included in NDG course data backups.
+
 ## Disc shop
 
 Open `/ndg shop` between rounds. Click a disc to inspect its speed, glide, turn, fade, and price. Confirm the purchase in the same window, then use **Pack for next round** or open **Your Bag**. The same rack shows what's in stock, out of stock, owned, or packed.
@@ -472,7 +496,7 @@ The plugin builds `plugins/NormalDiscGolf/NormalDiscGolfPack.zip` at startup. Wi
 
 Each disc has its own model, rim profile, and colors. With optional packs, the shop and bag use labeled vanilla icons while the pack is unavailable. **Disc Models** in the shop and `/ndg pack status` show when the pack is offered, downloading, applying, or active. If a download or load fails, click **Disc Models** or run `/ndg pack retry`. Open menus and round hotbar items update after it loads.
 
-The pack adds textured frames and pixel-art controls to the round picker, lobbies, clubhouse, shop, bags, putting green, decals, guide, scorecard, and round summary. It also adds matching badges to the live round sidebar. The menus and sidebar work with vanilla icons and text while the pack is unavailable. Set `resource-pack.menu-textures: false` and restart to use the vanilla interface with custom disc models.
+The pack adds textured frames and pixel-art controls to the round picker, lobbies, clubhouse, shop, bags, putting green, decals, guide, scorecard, and round summary. It also adds matching badges to the live round sidebar and shot HUD, a segmented power meter, and a moving release cursor that marks the clean timing window for your shot. Menus and meters fall back to vanilla icons and text while the pack is unavailable. Set `resource-pack.menu-textures: false` and restart to use the vanilla interface with custom disc models.
 
 For remote delivery, set `resource-pack.url` to a publicly reachable URL, such as `https://your-host.example/ndg/pack.zip`. The built-in HTTP server serves `/ndg/pack.zip` on port 8088 when a URL is configured; route that port or use a reverse proxy. To host the ZIP elsewhere, set `resource-pack.serve: false` and point the URL at the hosted file. No public address or firewall configuration is inferred automatically.
 
@@ -533,7 +557,6 @@ Network multiplayer checks live in `scripts/multiplayer`. With Node 22 or newer,
 ```text
 node scripts/multiplayer/round-flow.cjs ffa 18
 node scripts/multiplayer/round-flow.cjs doubles 18
-node scripts/multiplayer/disconnect-flow.cjs
 ```
 
 Match the server's configured hole count to the final argument. Keep the six-second preview enabled and allow enough turn time for automation. The clients use offline test identities with ordinary player permissions; use a loopback-only test server. Run FFA and doubles sequentially because they share client names. JSON transcripts are written under `build/multiplayer-*.json`.
@@ -547,7 +570,11 @@ On the one-hole course with seed 41, add `--expect-roller` to verify a live grou
 
 For the seed-41 Parkland fixtures, set `course.terrain: parkland`, `course.seed-mode: fixed`, and `course.seed: 41`. For Match Play, use three holes with `queue-countdown-seconds: 3`, `flight.wind: false`, and `resource-pack.enabled: false`. Run `node scripts/multiplayer/match-flow.cjs` to exercise solo matchmaking, the round picker, party matchmaking, real baskets, a halved hole, a final draw, an early clinch, and a forfeit.
 
-For Best Shot Doubles, use the same settings with one hole and `best-shot-choice-seconds: 8`. Run `node scripts/multiplayer/best-shot-flow.cjs` to exercise four-player matchmaking, manual and automatic lie choices, baskets, and round restoration. With a three-hole fixture, run `node scripts/multiplayer/round-flow.cjs best-shot 3 --expect-skill-xp` to check choices and turn handling across hole transitions.
+For Best Shot Doubles, use the same settings with one hole and `best-shot-choice-seconds: 8`. Run `node scripts/multiplayer/best-shot-flow.cjs` to exercise four-player matchmaking, manual and automatic lie choices, baskets, and round restoration. Set `NDG_TEAM_REPLAY=1` with replays enabled to check a team ace replay, opt-out, and the next thrower's handoff. With a three-hole fixture, run `node scripts/multiplayer/round-flow.cjs best-shot 3 --expect-skill-xp` to check choices and turn handling across hole transitions.
+
+For `node scripts/multiplayer/round-recovery-flow.cjs`, use one hole on seed-41 Parkland with wind and flyovers disabled and replays enabled. Set `queue-countdown-seconds: 8`, `private-queue-countdown-seconds: 2`, `reconnect-grace-seconds: 12`, and `best-shot-choice-seconds: 5`. Four clients verify public and private matchmaking, grace expiry, and recovery during aiming, flight, lie selection, and an ace replay.
+
+Add `NDG_TEST_REMATCH=1` to the fixture environment to test both rematch options and the diagnostics export. Give `RecoverA` operator access on the loopback server and add a selectable `course.profiles.rematch-fixture` with the label `Rematch Fixture`, Parkland terrain, one hole, and fixed seed 41.
 
 For Worst Shot Doubles, run `node scripts/multiplayer/worst-shot-flow.cjs` on the one-hole seed-41 fixture. The script checks automatic lie selection, a real basket paired with a miss, two successful attempts to finish a hole, and round restoration.
 

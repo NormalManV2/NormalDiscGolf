@@ -6,24 +6,29 @@ import normalmanv2.normalDiscGolf.NormalDiscGolfPlugin;
 import normalmanv2.normalDiscGolf.common.mechanic.ThrowMechanicImpl;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
 import normalmanv2.normalDiscGolf.impl.disc.DiscFlightEngine;
+import normalmanv2.normalDiscGolf.impl.disc.DiscImpactEffects;
+import normalmanv2.normalDiscGolf.impl.disc.FlightPreview;
 import normalmanv2.normalDiscGolf.impl.disc.DiscFlightResolver;
 import normalmanv2.normalDiscGolf.impl.disc.DiscModel;
 import normalmanv2.normalDiscGolf.impl.gui.PracticeMenu;
+import normalmanv2.normalDiscGolf.impl.gui.PuttingLadderMenu;
 import normalmanv2.normalDiscGolf.impl.gui.PuttingLessonMenu;
 import normalmanv2.normalDiscGolf.impl.gui.RangeTrialMenu;
+import normalmanv2.normalDiscGolf.impl.gui.RangeTargetMenu;
 import normalmanv2.normalDiscGolf.impl.manager.flight.DiscFlightManager;
 import normalmanv2.normalDiscGolf.impl.round.DiscFollowCamera;
+import normalmanv2.normalDiscGolf.impl.util.BukkitCompatibility;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
-import org.bukkit.Particle;
-import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Display;
+import org.bukkit.entity.TextDisplay;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -59,11 +64,13 @@ import java.util.UUID;
 import java.util.logging.Level;
 
 public final class Clubhouse implements Listener {
-    private record Trial(DiscModel disc, PracticeTee tee, PracticeHistory history, boolean lesson) {}
+    private record Trial(DiscModel disc, PracticeTee tee, PracticeHistory history, boolean lesson, PuttingLadder ladder) {}
 
     private final NormalDiscGolfPlugin plugin;
     private final Map<UUID, Trial> trials = new HashMap<>();
     private final Set<UUID> flying = new HashSet<>();
+    private final Map<UUID, RangeTargetChallenge> targetChallenges = new HashMap<>();
+    private final Map<UUID, TextDisplay> targetMarkers = new HashMap<>();
     private final Map<UUID, DiscFollowCamera> rangeCameras = new HashMap<>();
     private final Set<UUID> rangeCameraOptOut = new HashSet<>();
     private final Map<PracticeTee, PracticeLaneSite> lanes = new EnumMap<>(PracticeTee.class);
@@ -120,6 +127,7 @@ public final class Clubhouse implements Listener {
 
     public void stop() {
         for (UUID id : List.copyOf(trials.keySet())) leavePractice(id);
+        targetChallenges.clear();
         if (displays == null) return;
         displays.clear();
         displays = null;
@@ -180,11 +188,8 @@ public final class Clubhouse implements Listener {
     public void startLesson(Player player) {
         if (!canVisit(player)) return;
         PracticeTee tee = PracticeTee.PUTT_4;
-        Location lie = teeLocation(tee);
-        var eye = lie.toVector().add(new Vector(0, player.getEyeHeight(true), 0));
-        lie.setDirection(site.basket().toVector().subtract(eye));
-        if (!teleportToTee(player, lie)) return;
-        prepareTrial(player, new Trial(DiscModel.STARTER_PUTTER, tee, new PracticeHistory(null), true));
+        if (!facePuttingBasket(player, tee)) return;
+        prepareTrial(player, new Trial(DiscModel.STARTER_PUTTER, tee, new PracticeHistory(null), true, null));
         player.sendMessage(ChatColor.AQUA + "Putting lesson • Aim at the chains.");
         player.sendMessage(ChatColor.GRAY + "Left-click at about 55% power. Then left-click when the timing bar turns green.");
         player.spigot().sendMessage(lessonLink("[Skip Lesson]", "/ndg guide skip"));
@@ -247,6 +252,101 @@ public final class Clubhouse implements Listener {
         RangeTrialMenu.open(player, offer, tee);
     }
 
+    public void openPuttingLadder(Player player) {
+        if (!canVisit(player)) return;
+        Trial trial = trials.get(player.getUniqueId());
+        PuttingLadderMenu.open(player, trial == null ? null : trial.ladder());
+    }
+
+    public void openRangeTargets(Player player) {
+        if (!canVisit(player)) return;
+        if (!available(PracticeTee.DRIVE) || !available(PracticeTee.GAP)) {
+            player.sendMessage(ChatColor.YELLOW + "Range Target Challenge requires both practice lanes.");
+            return;
+        }
+        RangeTargetMenu.open(player, targetChallenges.get(player.getUniqueId()));
+    }
+
+    public void playRangeTargets(Player player) {
+        if (!canVisit(player) || !available(PracticeTee.DRIVE) || !available(PracticeTee.GAP)) return;
+        UUID id = player.getUniqueId();
+        if (flying.contains(id)) {
+            player.sendMessage(ChatColor.YELLOW + "Wait for your practice disc to land.");
+            return;
+        }
+        RangeTargetChallenge challenge = targetChallenges.get(id);
+        boolean starting = challenge == null;
+        if (starting) challenge = new RangeTargetChallenge();
+        var target = challenge.current();
+        if (!moveToTee(player, target.lane(), false)) return;
+        if (starting) leavePractice(id);
+        player.closeInventory();
+        trials.put(id, new Trial(DiscModel.STARTER_DRIVER, target.lane(), new PracticeHistory(null), false, null));
+        targetChallenges.put(id, challenge);
+        markRangeTarget(player, target);
+        player.sendMessage(ChatColor.AQUA + "Range target " + (challenge.attempts().size() + 1) + "/" + RangeTargetChallenge.TARGETS.size() + " • " + target.name()
+                + " • " + target.forward() + " blocks ahead"
+                + (target.side() == 0 ? "" : ", " + Math.abs(target.side()) + " " + (target.side() > 0 ? "left" : "right")));
+        aim(player, new String[0]);
+    }
+
+    public void endRangeTargets(Player player) {
+        if (!targetChallenges.containsKey(player.getUniqueId())) return;
+        leavePractice(player.getUniqueId());
+        openRangeTargets(player);
+    }
+
+    private Location rangeTarget(RangeTargetChallenge.Target target) {
+        return teeLocation(target.lane()).add(target.side(), 0, target.forward());
+    }
+
+    private void markRangeTarget(Player player, RangeTargetChallenge.Target target) {
+        UUID id = player.getUniqueId();
+        clearRangeMarker(id);
+        var center = rangeTarget(target);
+        var marker = BukkitCompatibility.spawn(center.clone().add(0, .65, 0), TextDisplay.class, display -> {
+            display.setText(ChatColor.GOLD + "◆ " + target.name() + " ◆");
+            display.setBillboard(Display.Billboard.CENTER);
+            display.setSeeThrough(true);
+            display.setViewRange(4);
+            display.setPersistent(false);
+            display.setVisibleByDefault(false);
+        });
+        targetMarkers.put(id, marker);
+        player.showEntity(plugin, marker);
+    }
+
+    private void clearRangeMarker(UUID id) {
+        TextDisplay marker = targetMarkers.remove(id);
+        if (marker != null) marker.remove();
+    }
+
+    public void playPuttingLadder(Player player) {
+        if (!canVisit(player)) return;
+        Trial current = trials.get(player.getUniqueId());
+        if (current != null && current.ladder() != null) {
+            repeat(player);
+            return;
+        }
+        PracticeTee tee = PuttingLadder.teeFor(0);
+        if (!facePuttingBasket(player, tee)) return;
+        prepareTrial(player, ladderTrial(new PuttingLadder()));
+        player.sendMessage(ChatColor.GOLD + "Putting Ladder started. Two putts from each tee.");
+        aim(player, new String[0]);
+    }
+
+    public void endPuttingLadder(Player player) {
+        Trial trial = trials.get(player.getUniqueId());
+        if (trial == null || trial.ladder() == null) return;
+        leavePractice(player.getUniqueId());
+        player.sendMessage(ChatColor.GRAY + "Putting Ladder ended.");
+        openPuttingLadder(player);
+    }
+
+    private Trial ladderTrial(PuttingLadder ladder) {
+        return new Trial(DiscModel.STARTER_PUTTER, PuttingLadder.teeFor(ladder.played()), new PracticeHistory(null), false, ladder);
+    }
+
     public boolean hasRangeComparison(Player player, DiscModel offer, PracticeTee tee) {
         Trial trial = trials.get(player.getUniqueId());
         return trial != null && trial.tee() == tee && offer.equals(trial.history().offer()) && trial.history().ready();
@@ -293,7 +393,7 @@ public final class Clubhouse implements Listener {
         var history = sameTee && Objects.equals(current.history().offer(), offer)
                 ? current.history() : new PracticeHistory(offer);
         if (!moveToTee(player, tee, offer != null && sameTee)) return;
-        prepareTrial(player, new Trial(model, tee, history, false));
+        prepareTrial(player, new Trial(model, tee, history, false, null));
         player.sendMessage(ChatColor.AQUA + "Trying " + model.displayName() + " from " + tee.distance() + " blocks.");
         if (offer == null) {
             player.sendMessage(ChatColor.GRAY + "Use /ndg practice repeat to re-tee or /ndg practice compare to see your last two paths.");
@@ -314,6 +414,10 @@ public final class Clubhouse implements Listener {
     public void repeat(Player player) {
         if (!canVisit(player)) return;
         UUID id = player.getUniqueId();
+        if (targetChallenges.containsKey(id)) {
+            playRangeTargets(player);
+            return;
+        }
         Trial trial = trials.get(id);
         if (trial == null) {
             player.sendMessage(ChatColor.YELLOW + "Choose a trial disc with /ndg practice first.");
@@ -323,7 +427,8 @@ public final class Clubhouse implements Listener {
             player.sendMessage(ChatColor.YELLOW + "Wait for your practice disc to land.");
             return;
         }
-        if (!moveToTee(player, trial.tee(), true)) return;
+        boolean atTee = trial.ladder() == null ? moveToTee(player, trial.tee(), true) : facePuttingBasket(player, trial.tee());
+        if (!atTee) return;
         player.closeInventory();
         aim(player, new String[]{trial.disc().id(), trial.history().technique()});
     }
@@ -362,6 +467,13 @@ public final class Clubhouse implements Listener {
             destination.setPitch(aim.getPitch());
         }
         return teleportToTee(player, destination);
+    }
+
+    private boolean facePuttingBasket(Player player, PracticeTee tee) {
+        Location lie = teeLocation(tee);
+        var eye = lie.toVector().add(new Vector(0, player.getEyeHeight(true), 0));
+        lie.setDirection(site.basket().toVector().subtract(eye));
+        return teleportToTee(player, lie);
     }
 
     private boolean teleportToTee(Player player, Location destination) {
@@ -409,12 +521,12 @@ public final class Clubhouse implements Listener {
                 && DiscFlightResolver.findActiveRound(player) == null;
     }
 
-    public void preview(Player player, ThrowMechanicImpl mechanic) {
+    public void preview(Player player, ThrowMechanicImpl mechanic, FlightPreview preview) {
         Trial trial = trials.get(player.getUniqueId());
         if (trial == null || site == null) return;
         PracticeLaneSite lane = lanes.get(trial.tee());
         DiscFlightEngine.previewPractice(player, mechanic, teeLocation(trial.tee()),
-                lane == null ? site.basket() : lane.basket(), lane == null ? site.flightBounds() : lane.flightBounds());
+                lane == null ? site.basket() : lane.basket(), lane == null ? site.flightBounds() : lane.flightBounds(), preview);
     }
 
     public boolean release(Player player, ThrowMechanicImpl mechanic) {
@@ -434,12 +546,14 @@ public final class Clubhouse implements Listener {
                 rangeCameras.remove(id);
                 if (result == null) return;
                 trial.history().record(trial.disc(), mechanic.getThrowTechnique(), result);
-                if (result.goal()) {
-                    basket.getWorld().playSound(basket, Sound.BLOCK_CHAIN_HIT, .8f, 1.3f);
-                    basket.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, basket, 14, .35, .4, .35, .03);
-                }
-                if (trial.lesson()) {
-                    trials.put(id, new Trial(trial.disc(), trial.tee(), trial.history(), false));
+                if (result.goal()) DiscImpactEffects.basket(basket);
+                var challenge = targetChallenges.get(id);
+                if (challenge != null) {
+                    finishRangeTarget(player, challenge, result);
+                } else if (trial.ladder() != null) {
+                    completeLadderPutt(player, trial, result.goal());
+                } else if (trial.lesson()) {
+                    trials.put(id, new Trial(trial.disc(), trial.tee(), trial.history(), false, null));
                     dismissLesson(player);
                     player.spigot().sendMessage(lessonLink("[Try Again] ", "/ndg guide retry"),
                             lessonLink("[Find a Round]", "/ndg menu"));
@@ -460,6 +574,71 @@ public final class Clubhouse implements Listener {
         }
         player.sendMessage(ChatColor.GREEN + "Practice disc released.");
         return true;
+    }
+
+    private void completeLadderPutt(Player player, Trial trial, boolean basket) {
+        UUID id = player.getUniqueId();
+        PuttingLadder ladder = trial.ladder();
+        ladder.record(basket);
+        if (!ladder.complete()) {
+            Trial next = ladderTrial(ladder);
+            trials.put(id, next);
+            player.sendMessage(ChatColor.AQUA + "Putting Ladder • " + ladder.baskets() + "/" + ladder.played()
+                    + " baskets • Next: " + next.tee().distance() + " blocks");
+            player.spigot().sendMessage(lessonLink("[Next Putt]", "/ndg practice repeat"));
+            return;
+        }
+
+        leavePractice(id);
+        var profiles = NDGManager.getInstance().getPlayerDataManager();
+        var profile = profiles.getOrCreatePlayerData(id);
+        Integer best = profile.getPuttingLadderBest();
+        boolean personalBest = best == null || ladder.baskets() > best;
+        if (personalBest) {
+            profile.setPuttingLadderBest(ladder.baskets());
+            if (profiles.savePlayerData(id)) player.sendMessage(ChatColor.GOLD + "New Putting Ladder personal best!");
+            else {
+                profile.setPuttingLadderBest(best);
+                player.sendMessage(ChatColor.YELLOW + "Your Putting Ladder record could not be saved.");
+            }
+        }
+        player.sendMessage(ChatColor.GREEN + "Putting Ladder complete • " + ladder.baskets() + "/" + PuttingLadder.PUTTS + " baskets");
+        player.spigot().sendMessage(lessonLink("[Play Again] ", "/ndg practice ladder"), lessonLink("[Find a Round]", "/ndg menu"));
+        if (player.getOpenInventory().getType() == InventoryType.CRAFTING
+                || player.getOpenInventory().getType() == InventoryType.CREATIVE)
+            PuttingLadderMenu.open(player, ladder);
+    }
+
+    private void finishRangeTarget(Player player, RangeTargetChallenge challenge, DiscFlightEngine.PracticeResult result) {
+        UUID id = player.getUniqueId();
+        var target = rangeTarget(challenge.current());
+        var landing = result.path().get(result.path().size() - 1);
+        var attempt = challenge.record(Math.hypot(landing.getX() - target.getX(), landing.getZ() - target.getZ()), result.hazard());
+        clearRangeMarker(id);
+        plugin.cancelMeter(id);
+        player.sendMessage(ChatColor.AQUA + String.format(java.util.Locale.ROOT, "Range result • %.1f blocks from target • %d points%s",
+                attempt.distance(), attempt.points(), attempt.fault() ? " (out of bounds)" : ""));
+        if (!challenge.complete()) {
+            // Re-arm from the next marked tee before another throw can count.
+            trials.remove(id);
+            player.spigot().sendMessage(lessonLink("[Next Target]", "/ndg practice repeat"));
+            return;
+        }
+        leavePractice(id);
+        var profiles = NDGManager.getInstance().getPlayerDataManager();
+        var data = profiles.getOrCreatePlayerData(id);
+        Integer best = data.getRangeTargetBest();
+        if (best == null || challenge.score() > best) {
+            data.setRangeTargetBest(challenge.score());
+            if (profiles.savePlayerData(id)) player.sendMessage(ChatColor.GOLD + "New range target personal best!");
+            else {
+                data.setRangeTargetBest(best);
+                player.sendMessage(ChatColor.YELLOW + "Your range record could not be saved.");
+            }
+        }
+        player.sendMessage(ChatColor.GREEN + "Range Target Challenge complete • " + challenge.score() + "/" + RangeTargetChallenge.MAX_SCORE);
+        if (player.getOpenInventory().getType() == InventoryType.CRAFTING || player.getOpenInventory().getType() == InventoryType.CREATIVE)
+            RangeTargetMenu.open(player, challenge);
     }
 
     public boolean rangeCameraAvailable() { return plugin.getConfig().getBoolean("spectating.disc-camera", true); }
@@ -486,8 +665,10 @@ public final class Clubhouse implements Listener {
 
     public boolean leavePractice(UUID id) {
         Trial trial = trials.remove(id);
-        if (trial == null) return false;
-        trial.history().stop();
+        RangeTargetChallenge targets = targetChallenges.remove(id);
+        if (trial == null && targets == null) return false;
+        if (trial != null) trial.history().stop();
+        clearRangeMarker(id);
         plugin.cancelMeter(id);
         closeRangeCamera(id);
         if (flying.remove(id)) DiscFlightManager.cleanupPlayer(id);

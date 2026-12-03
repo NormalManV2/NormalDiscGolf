@@ -115,6 +115,16 @@ final class ThemedCourse {
         }
         boolean straightShowcase = showcase != null && showcase.straight();
         if (straightShowcase) drift = 0;
+        if (settings.distanceScale() != CourseGenerationSettings.DEFAULT_DISTANCE_SCALE) {
+            int minLength = shortLayout ? (archetype == HoleArchetype.ISLAND_GREEN ? 31 : 24) : 30;
+            int basketLimit = archetype == HoleArchetype.ISLAND_GREEN ? 92 : 103;
+            int maxLength = shortLayout ? 45 : basketLimit - 13;
+            length = Bounds.clamp((int)Math.round(length * settings.distanceScale()), minLength, maxLength);
+            x0 = Math.min(x0, basketLimit - length);
+            int driftLimit = shortLayout ? 14 : 34;
+            drift = Bounds.clamp((int)Math.round(drift * settings.distanceScale()),
+                    Math.max(12 - z0, -driftLimit), Math.min(CELL - 12 - z0, driftLimit));
+        }
         GridPoint tee = orient(index, orientation, x0, z0);
         GridPoint basket = orient(index, orientation, x0 + length, z0 + drift);
         int bend = switch (archetype) {

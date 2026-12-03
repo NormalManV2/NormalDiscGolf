@@ -58,6 +58,10 @@ public final class CourseDetailsMenu extends InventoryGUI {
                     ChatColor.GRAY + "Play stroke rules on this layout to set a best and record a ghost"));
         menu.setItem(33, ShopItems.icon(Material.EMERALD, ChatColor.GREEN + "Queue Course",
                 ChatColor.GRAY + "Play solo or with your party"));
+        if (source == Source.OWNED) menu.setItem(11, ShopItems.icon(Material.FEATHER, ChatColor.AQUA + "Record Friend Challenge",
+                "Finish a solo card to share your score and flight paths"));
+        if (source == Source.FEATURED) menu.setItem(11, ShopItems.icon(Material.TARGET, ChatColor.AQUA + "Signature Holes",
+                "Browse hole records or queue one hole"));
         if (source != Source.OWNED) {
             menu.setItem(22, saved
                     ? ShopItems.icon(Material.BOOK, ChatColor.GREEN + "Saved to Your Library")
@@ -82,7 +86,11 @@ public final class CourseDetailsMenu extends InventoryGUI {
         if (event.getClick() != ClickType.LEFT || !(event.getWhoClicked() instanceof Player player)) return;
         int slot = event.getRawSlot();
         var id = entry.course().id();
-        if (slot == 27) {
+        if (slot == 11 && source == Source.OWNED) {
+            run(player, "friend record " + id);
+        } else if (slot == 11 && source == Source.FEATURED) {
+            run(player, "featured holes " + code);
+        } else if (slot == 27) {
             ShopItems.navigate(player, getInventory(), () -> {
                 if (source == Source.FEATURED) FeaturedCoursesMenu.open(player);
                 else CourseLibraryMenu.open(player);

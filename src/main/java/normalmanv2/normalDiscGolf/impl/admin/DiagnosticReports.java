@@ -30,9 +30,11 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -43,6 +45,7 @@ public final class DiagnosticReports extends Handler {
     private static final int ERROR_LIMIT = 32;
     private static final int RECENT_COURSE_LIMIT = 12;
     private static final int LIVE_COURSE_LIMIT = 24;
+    private static final int ROUND_EVENT_LIMIT = 16;
     private static final String PACKAGE = "normalmanv2.normalDiscGolf.";
     private static final Pattern ROUND_ID = Pattern.compile("ndg_[a-z0-9_-]{1,55}_[0-9a-f-]{36}");
     private static final Pattern PRESET = Pattern.compile("[a-zA-Z0-9_ -]{1,80}");
@@ -50,12 +53,16 @@ public final class DiagnosticReports extends Handler {
             .withZone(ZoneOffset.UTC);
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
 
-    public enum Phase { QUEUED, PREPARING, READY, PREPARATION_FAILED, START_FAILED, ACTIVE, FLIGHT_FAILED, FINISHED }
+    public enum Phase { QUEUED, PREPARING, READY, PREPARATION_FAILED, START_FAILED, ACTIVE, FLIGHT_FAILED, FINISHED, CANCELED }
+    public enum RoundEvent { DISCONNECTED, RECONNECTED, GRACE_EXPIRED, HANDOFF_FAILED, REPLAY_FAILED, STARTED_EARLY }
+    public enum Stage { AIM, FLIGHT, REPLAY, LIE_CHOICE, TURN, PREVIEW, QUEUE }
 
     private record Recipe(String seed, String preset, CourseGrid.Layout layout, int width, int depth,
                           CourseGenerationSettings settings, List<TileTypes> tiles, boolean mandatoryRoutesEnabled) {}
     private record CourseEntry(String at, String round, Phase phase, String format, String source, int holes,
-                               Integer currentHole, int players, Recipe recipe) {}
+                               Integer currentHole, int players, Recipe recipe, boolean privateRound,
+                               Long preparationMillis, Map<RoundEvent, Integer> eventCounts, List<RoundEventEntry> events) {}
+    private record RoundEventEntry(String at, RoundEvent event, Stage stage, Integer hole) {}
     private record Issue(String at, String level, String location, String exception, String cause, List<String> frames) {}
     private record Defaults(String preset, int holes, List<String> terrains, String fixedSeed) {}
     private record Report(int reportVersion, String generatedAt, String pluginVersion, String serverVersion,
@@ -67,7 +74,16 @@ public final class DiagnosticReports extends Handler {
     private final NormalDiscGolfPlugin plugin;
     private final Path directory;
     private final LinkedHashMap<String, CourseEntry> courses = new LinkedHashMap<>();
+    private final Map<GameRound, RoundTrace> traces = new WeakHashMap<>();
     private final ArrayDeque<Issue> issues = new ArrayDeque<>();
+
+    private static final class RoundTrace {
+        private Long preparingSince;
+        private Long preparationMillis;
+        private Phase phase;
+        private final Map<RoundEvent, Integer> counts = new EnumMap<>(RoundEvent.class);
+        private final ArrayDeque<RoundEventEntry> events = new ArrayDeque<>();
+    }
 
     public DiagnosticReports(NormalDiscGolfPlugin plugin) {
         this.plugin = plugin;
@@ -78,6 +94,27 @@ public final class DiagnosticReports extends Handler {
 
     public void noteCourse(GameRound round, Phase phase) {
         if (!(round.getCourse() instanceof CourseImpl course)) return;
+        var trace = traces.computeIfAbsent(round, ignored -> new RoundTrace());
+        if (phase == Phase.PREPARING) trace.preparingSince = System.nanoTime();
+        if (trace.preparingSince != null && (phase == Phase.READY || phase == Phase.PREPARATION_FAILED || phase == Phase.CANCELED)) {
+            trace.preparationMillis = (System.nanoTime() - trace.preparingSince) / 1_000_000L;
+            trace.preparingSince = null;
+        }
+        if (phase == Phase.CANCELED && (trace.phase == Phase.PREPARATION_FAILED || trace.phase == Phase.START_FAILED
+                || trace.phase == Phase.FLIGHT_FAILED)) phase = trace.phase;
+        trace.phase = phase;
+        store(round.getId(), snapshot(round, course, phase));
+    }
+
+    public void noteRoundEvent(GameRound round, RoundEvent event, Stage stage) {
+        if (!(round.getCourse() instanceof CourseImpl course)) return;
+        var trace = traces.computeIfAbsent(round, ignored -> new RoundTrace());
+        var entry = new RoundEventEntry(Instant.now().toString(), event, stage,
+                stage == Stage.QUEUE ? null : Math.min(course.holes(), Math.max(1, round.getCurrentHole() + 1)));
+        trace.counts.merge(event, 1, Integer::sum);
+        if (trace.events.size() == ROUND_EVENT_LIMIT) trace.events.removeFirst();
+        trace.events.addLast(entry);
+        Phase phase = trace.phase == null ? (stage == Stage.QUEUE ? Phase.QUEUED : Phase.ACTIVE) : trace.phase;
         store(round.getId(), snapshot(round, course, phase));
     }
 
@@ -108,8 +145,11 @@ public final class DiagnosticReports extends Handler {
             case ACTIVE, FLIGHT_FAILED, FINISHED -> Math.min(holes, Math.max(1, round.getCurrentHole() + 1));
             default -> null;
         };
+        var trace = traces.get(round);
         return new CourseEntry(Instant.now().toString(), roundId(round.getId()), phase,
-                format == null ? "unknown" : format.id(), source, holes, hole, players, recipe);
+                format == null ? "unknown" : format.id(), source, holes, hole, players, recipe, round.isPrivate(),
+                trace == null ? null : trace.preparationMillis, trace == null ? Map.of() : Map.copyOf(trace.counts),
+                trace == null ? List.of() : List.copyOf(trace.events));
     }
 
     private String defaultPreset() {
@@ -195,7 +235,7 @@ public final class DiagnosticReports extends Handler {
         addCurrent(rounds, manager.getRoundQueueManager().getQueuedRounds(), Phase.QUEUED);
         List<Issue> warnings;
         synchronized (issues) { warnings = List.copyOf(issues); }
-        return new Report(1, Instant.now().toString(), plugin.getDescription().getVersion(), Bukkit.getVersion(),
+        return new Report(2, Instant.now().toString(), plugin.getDescription().getVersion(), Bukkit.getVersion(),
                 Bukkit.getBukkitVersion(), System.getProperty("java.version"), CourseGrid.GENERATOR_VERSION,
                 players.size(), manager.getClubhouse().available() ? "ready"
                         : config.getBoolean("clubhouse.enabled", true) ? "unavailable" : "disabled", defaults,

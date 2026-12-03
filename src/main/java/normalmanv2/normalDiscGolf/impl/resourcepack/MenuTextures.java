@@ -58,7 +58,8 @@ public final class MenuTextures {
         UPCOMING(0x9eafa6, ".......|.......|.......|.#####.|.......|.......|.......", Material.GRAY_STAINED_GLASS_PANE),
         FAIRWAY(0x7ac9ab, "...#...|..###..|..#+#..|...+...|..+++..|.+++++.|#######", Material.MOSS_BLOCK),
         PUTT(0xa4d8f5, "....+#.|..+...#|.+.....|..###..|.##+##.|#######|.#####.", Material.LIGHT_BLUE_DYE),
-        PENALTY(0xf09990, "...#...|..#+#..|..#+#..|.##+##.|.#####.|###+###|#######", Material.REDSTONE);
+        PENALTY(0xf09990, "...#...|..#+#..|..#+#..|.##+##.|.#####.|###+###|#######", Material.REDSTONE),
+        LANDING(0x61ddc3, ".#...#.|##...##|.......|...+...|.......|##...##|.#...#.");
 
         private final int color;
         private final String pixels;
@@ -124,11 +125,22 @@ public final class MenuTextures {
                 case TURN -> Icon.NAV;
                 case TIME -> Icon.CLOCK;
                 case STANDINGS -> Icon.MATCH;
+                case DISC -> Icon.DISC;
+                case ANGLE -> Icon.TURN;
+                case WIND -> Icon.COMPASS;
+                case LANDING -> Icon.LANDING;
+                case HAZARD -> Icon.PENALTY;
             }));
         }
+        String meterPath = "gui/hud/shot_meters.png";
+        providers.add("""
+                {"type":"bitmap","file":"ndg:%s","ascent":8,"height":9,"chars":["%s"]}
+                """.formatted(meterPath, ShotMeterSkin.CELLS).strip());
+        png(zip, "assets/ndg/", meterPath, shotMeterCells());
         PackedIntegration.entry(zip, "assets/minecraft/font/default.json",
                 "{\"providers\":[" + String.join(",", providers) + "]}");
         for (Icon icon : Icon.values()) {
+            if (icon.materials.length == 0) continue;
             String model = icon.key.getKey();
             png(zip, "assets/ndg/", "item/" + model + ".png", iconTexture(icon));
             PackedIntegration.entry(zip, "assets/ndg/models/item/" + model + ".json",
@@ -145,6 +157,7 @@ public final class MenuTextures {
             png(zip, root, "gui/panel/" + skin.id() + ".png", panel(skin, height, true));
         }
         for (Icon icon : Icon.values()) {
+            if (icon.materials.length == 0) continue;
             String model = icon.key.getKey();
             int frames = 12;
             BufferedImage accent = new BufferedImage(32, 32 * frames, BufferedImage.TYPE_INT_ARGB);
@@ -246,6 +259,28 @@ public final class MenuTextures {
             char pixel = rows[y].charAt(x);
             if (pixel != '.') rect(art, pixel == '+' ? 0xfff2ce : icon.color, left + size * x, top + size * y, size, size);
         }
+    }
+
+    private static BufferedImage shotMeterCells() {
+        int width = 5;
+        var image = new BufferedImage(width * ShotMeterSkin.CELLS.length(), 9, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D art = image.createGraphics();
+        int[] face = {0x263b42, 0x4ecdb6, 0x34444a, 0x72cc75, 0x34444a, 0x72cc75};
+        for (int cell = 0; cell < face.length; cell++) {
+            int x = cell * width;
+            rect(art, 0x132529, x, 2, width, 5);
+            rect(art, face[cell], x, 3, width, 3);
+            if (cell == 1 || cell == 3 || cell == 5) {
+                rect(art, cell == 1 ? 0xa8f6df : 0xb9f6aa, x, 2, width, 1);
+            }
+            if (cell >= 4) {
+                rect(art, 0x182b2d, x + 1, 0, 3, 2);
+                rect(art, 0x182b2d, x + 1, 7, 3, 2);
+                rect(art, 0xfff4d4, x + 2, 0, 1, 9);
+            }
+        }
+        art.dispose();
+        return image;
     }
 
     private static void rect(Graphics2D art, int color, int x, int y, int width, int height) {

@@ -2,6 +2,8 @@ package normalmanv2.normalDiscGolf.impl.round;
 
 import normalmanv2.normalDiscGolf.impl.util.BukkitCompatibility;
 import normalmanv2.normalDiscGolf.NormalDiscGolfPlugin;
+import normalmanv2.normalDiscGolf.impl.admin.DiagnosticReports.RoundEvent;
+import normalmanv2.normalDiscGolf.impl.admin.DiagnosticReports.Stage;
 import normalmanv2.normalDiscGolf.api.disc.DiscType;
 import normalmanv2.normalDiscGolf.api.team.Team;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
@@ -32,7 +34,7 @@ import org.bukkit.*;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
-import org.bukkit.util.Vector;
+
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -59,13 +61,16 @@ public final class RoundPlayState {
     private final Set<Team> clearedGate = new HashSet<>();
     private PairedShotTurn pairedShotTurn;
     private BukkitTask basketCelebration;
+    private final Map<UUID, Absence> absences = new HashMap<>();
     private long deadline;
+    private long pausedAt;
     private int hole = -1;
     private HoleFlyover flyover;
     private final RoundHud hud;
     public record Shot(UUID player, int hole, Team team, Location origin, Location release, PracticeContext practice,
                        Release releaseQuality) {}
     private record RouletteDraw(UUID player, DiscModel disc) {}
+    private record Absence(Player player, long expiresAt, Stage stage) {}
 
     public RoundPlayState(RoundImpl round) {
         this.round = round;
@@ -74,19 +79,19 @@ public final class RoundPlayState {
         this.spectating = new RoundSpectating(round);
         this.hud = new RoundHud(round);
     }
-    public boolean usesPairedAttempts() { return format != null && format.usesPairedAttempts(); }
-    public boolean usesOneDisc() { return format == RoundFormat.ONE_DISC; }
+    public boolean usesPairedAttempts() { return this.format != null && this.format.usesPairedAttempts(); }
+    public boolean usesOneDisc() { return this.format == RoundFormat.ONE_DISC; }
     public RoundGhosts enableGhosts(String label, String command) {
-        ghosts = new RoundGhosts(round, label, command);
-        return ghosts;
+        this.ghosts = new RoundGhosts(this.round, label, command);
+        return this.ghosts;
     }
-    public RoundGhosts ghosts() { return ghosts; }
-    public boolean usesRoulette() { return format == RoundFormat.DISC_ROULETTE; }
+    public RoundGhosts ghosts() { return this.ghosts; }
+    public boolean usesRoulette() { return this.format == RoundFormat.DISC_ROULETTE; }
     public boolean normalizesCareerSkills() {
-        if (round instanceof CompetitionRound) return true;
-        return format != null && format.countsForStrokeRating()
-                && !(round instanceof SetupTestRound)
-                && !round.getCourse().isCustom() && !round.getCourse().isLibraryReplay()
+        if (this.round instanceof CompetitionRound) return true;
+        return this.format != null && this.format.countsForStrokeRating()
+                && !(this.round instanceof SetupTestRound)
+                && !this.round.getCourse().isCustom() && !this.round.getCourse().isLibraryReplay()
                 && plugin().getConfig().getBoolean("career.normalize-rated-skills", true);
     }
 
@@ -94,32 +99,32 @@ public final class RoundPlayState {
         return normalizesCareerSkills() ? BASELINE_SKILLS : personal;
     }
     private NormalDiscGolfPlugin plugin() { return NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class); }
-    public Team team(UUID id) { return round.getTeams().stream().filter(t -> t.contains(id)).findFirst().orElse(null); }
-    public Team currentTeam() { return round.getTeams().stream().filter(round::isTurn).findFirst().orElse(null); }
+    public Team team(UUID id) { return this.round.getTeams().stream().filter(t -> t.contains(id)).findFirst().orElse(null); }
+    public Team currentTeam() { return this.round.getTeams().stream().filter(this.round::isTurn).findFirst().orElse(null); }
     public UUID thrower(Team team) {
         if (team == null) return null;
         if (usesPairedAttempts()) {
-            if (pairedShotTurn != null && pairedShotTurn.team() == team)
-                return pairedShotTurn.choosing() ? null : pairedShotTurn.nextThrower();
+            if (this.pairedShotTurn != null && this.pairedShotTurn.team() == team)
+                return this.pairedShotTurn.choosing() ? null : this.pairedShotTurn.nextThrower();
             return team.getTeamMembers().stream().findFirst().orElse(null);
         }
         List<UUID> members = new ArrayList<>(team.getTeamMembers());
         if (members.isEmpty()) return null;
-        int previous = members.indexOf(lastThrower.get(team));
+        int previous = members.indexOf(this.lastThrower.get(team));
         return members.get((previous + 1) % members.size());
     }
     public Location lie(Team team) {
-        Location location = lies.get(team);
+        Location location = this.lies.get(team);
         return location == null ? null : location.clone();
     }
-    public boolean inFlight() { return shot != null; }
-    public Team choosingLie() { return pairedShotTurn != null && pairedShotTurn.choosing() ? pairedShotTurn.team() : null; }
-    public void setPackedDiscs(UUID player, List<DiscModel> discs) { roundBags.put(player, List.copyOf(discs)); }
-    public List<DiscModel> packedDiscs(UUID player) { return roundBags.getOrDefault(player, List.of()); }
-    public DiscModel lockedDisc(UUID player) { return lockedDiscs.get(player); }
+    public boolean inFlight() { return this.shot != null; }
+    public Team choosingLie() { return this.pairedShotTurn != null && this.pairedShotTurn.choosing() ? this.pairedShotTurn.team() : null; }
+    public void setPackedDiscs(UUID player, List<DiscModel> discs) { this.roundBags.put(player, List.copyOf(discs)); }
+    public List<DiscModel> packedDiscs(UUID player) { return this.roundBags.getOrDefault(player, List.of()); }
+    public DiscModel lockedDisc(UUID player) { return this.lockedDiscs.get(player); }
     public boolean lockDisc(UUID player, DiscModel model) {
-        return usesOneDisc() && !round.isOver() && round.getState() == RoundState.START && team(player) != null
-                && packedDiscs(player).contains(model) && lockedDiscs.putIfAbsent(player, model) == null;
+        return usesOneDisc() && !this.round.isOver() && this.round.getState() == RoundState.START && team(player) != null
+                && packedDiscs(player).contains(model) && this.lockedDiscs.putIfAbsent(player, model) == null;
     }
     public List<DiscModel> throwableDiscs(UUID player) {
         if (!usesOneDisc() && !usesRoulette()) return packedDiscs(player);
@@ -127,11 +132,11 @@ public final class RoundPlayState {
         return disc == null ? List.of() : List.of(disc);
     }
     public DiscModel rouletteDisc(UUID player) {
-        return rouletteDraw != null && rouletteDraw.player().equals(player) ? rouletteDraw.disc() : null;
+        return this.rouletteDraw != null && this.rouletteDraw.player().equals(player) ? this.rouletteDraw.disc() : null;
     }
     public String discRestriction(UUID player) {
-        if (round instanceof DailyRound) return "The Daily Course uses the same three starter discs for everyone.";
-        if (round instanceof WeeklyTournamentRound) return "The weekly tournament uses the same three starter discs for everyone.";
+        if (this.round instanceof DailyRound) return "The Daily Course uses the same three starter discs for everyone.";
+        if (this.round instanceof WeeklyTournamentRound) return "The weekly tournament uses the same three starter discs for everyone.";
         if (usesRoulette()) {
             DiscModel draw = rouletteDisc(player);
             return draw == null ? "Disc Roulette draws a disc when your turn begins."
@@ -148,33 +153,33 @@ public final class RoundPlayState {
         var packed = packedDiscs(id);
         if (packed.isEmpty()) return;
         DiscModel disc = packed.get(ThreadLocalRandom.current().nextInt(packed.size()));
-        rouletteDraw = new RouletteDraw(id, disc);
+        this.rouletteDraw = new RouletteDraw(id, disc);
         RoundPlayerListener.equipOnlyDisc(player, disc);
         player.sendMessage(ChatColor.LIGHT_PURPLE + "Disc Roulette drew " + disc.displayName() + ".");
     }
     private void clearRouletteDraw() {
-        if (rouletteDraw == null) return;
-        Player player = Bukkit.getPlayer(rouletteDraw.player());
-        rouletteDraw = null;
+        if (this.rouletteDraw == null) return;
+        Player player = Bukkit.getPlayer(this.rouletteDraw.player());
+        this.rouletteDraw = null;
         if (player != null) RoundPlayerListener.equipOnlyDisc(player, null);
     }
-    public ShotSetup setup(UUID player) { return shotSetups.getOrDefault(player, ShotSetup.DEFAULT); }
+    public ShotSetup setup(UUID player) { return this.shotSetups.getOrDefault(player, ShotSetup.DEFAULT); }
     public void setSetup(UUID player, ShotSetup setup) {
         ShotSetup previous = setup(player);
-        shotSetups.put(player, setup);
+        this.shotSetups.put(player, setup);
         if (!previous.withAngle(setup.angle()).equals(setup)) plugin().cancelMeter(player);
     }
-    public HoleWind wind() { return wind; }
+    public HoleWind wind() { return this.wind; }
     public RoundAnalytics.Stats analytics(UUID player) {
-        RoundAnalytics stats = analytics.get(player);
+        RoundAnalytics stats = this.analytics.get(player);
         return stats == null ? RoundAnalytics.Stats.EMPTY : stats.snapshot();
     }
-    public RoundCourseEvents courseEvents() { return courseEvents; }
-    public RoundSpectating spectating() { return spectating; }
+    public RoundCourseEvents courseEvents() { return this.courseEvents; }
+    public RoundSpectating spectating() { return this.spectating; }
     public double distanceToBasket(UUID player) {
         Location origin = lie(team(player));
         if (origin == null) return Double.POSITIVE_INFINITY;
-        Location basket = round.getCourse().basket(origin.getWorld(), round.getCurrentHole());
+        Location basket = this.round.getCourse().basket(origin.getWorld(), this.round.getCurrentHole());
         return Math.hypot(basket.getX() - origin.getX(), basket.getZ() - origin.getZ());
     }
 
@@ -182,71 +187,175 @@ public final class RoundPlayState {
         Team team = team(player);
         Location origin = lie(team);
         if (origin == null) return PracticeContext.OPEN_LIE;
-        TileTypes type = round.getCourse().tileAt(origin);
+        TileTypes type = this.round.getCourse().tileAt(origin);
         boolean recovery = type == TileTypes.HEAVY_ROUGH || type == TileTypes.OBSTACLE || type == TileTypes.SAND;
-        ScoreCard card = round.getScoreCardByTeam(team);
-        boolean finalHole = round.getCourse().holes() > 1 && round.getCurrentHole() == round.getCourse().holes() - 1;
+        ScoreCard card = this.round.getScoreCardByTeam(team);
+        boolean finalHole = this.round.getCourse().holes() > 1 && this.round.getCurrentHole() == this.round.getCourse().holes() - 1;
         boolean pressure = distanceToBasket(player) <= ShotSetup.PUTTING_RANGE
                 && (finalHole || card != null && card.getCurrentStrokes() >= 2);
-        return new PracticeContext(recovery, wind.strength() > 0, pressure);
+        return new PracticeContext(recovery, this.wind.strength() > 0, pressure);
     }
-    public Shot shot() { return shot; }
+    public Shot shot() { return this.shot; }
+    public boolean turnBlocked() {
+        return this.shot != null || this.basketCelebration != null || this.spectating.replaying() || choosingLie() != null
+                || RoundPresentation.isPreviewing(this.round);
+    }
+
+    String playerName(UUID id) {
+        Player online = id == null ? null : Bukkit.getPlayer(id);
+        Absence absence = this.absences.get(id);
+        return online != null ? online.getName() : absence == null ? null : absence.player().getName();
+    }
+
+    UUID nextThrowerAfterReplay() {
+        if (!this.spectating.replaying()) return null;
+        var turns = (normalmanv2.normalDiscGolf.common.round.DefaultRoundTurnManager) this.round.getRoundTurnManager();
+        return thrower(turns.nextTeamOnHole());
+    }
+
+    public boolean disconnect(Player player) {
+        UUID id = player.getUniqueId();
+        int grace = Math.max(0, Math.min(300, plugin().getConfig().getInt("reconnect-grace-seconds", 60)));
+        if (grace == 0 || this.round.isOver() || team(id) == null) return false;
+        long now = System.currentTimeMillis();
+        Stage stage = recoveryStage(player);
+        this.absences.put(id, new Absence(player, now + grace * 1000L, stage));
+        plugin().diagnosticReports().noteRoundEvent(this.round, RoundEvent.DISCONNECTED, stage);
+        plugin().cancelMeter(id);
+        RoundPresentation.cancel(player);
+        this.spectating.skip(id);
+        this.courseEvents.removePlayer(id);
+        this.hud.remove(id);
+        updateTurnClock(now);
+        message(ChatColor.YELLOW + player.getName() + " disconnected. Holding their spot for " + grace + "s.");
+        return true;
+    }
+
+    public boolean reconnect(Player player) {
+        UUID id = player.getUniqueId();
+        Absence absence = this.absences.remove(id);
+        if (absence == null) return false;
+        long now = System.currentTimeMillis();
+        updateTurnClock(now);
+        if (now >= absence.expiresAt()) {
+            plugin().diagnosticReports().noteRoundEvent(this.round, RoundEvent.GRACE_EXPIRED, absence.stage());
+            leave(id);
+            player.sendMessage(ChatColor.YELLOW + "Your round reconnect window expired.");
+            return true;
+        }
+        NDGManager.getInstance().getPlayerSessionManager().beginPlayer(this.round, player);
+        if (!RoundPresentation.returnToRound(player, this.round)) {
+            plugin().diagnosticReports().noteRoundEvent(this.round, RoundEvent.HANDOFF_FAILED, absence.stage());
+            NDGManager.getInstance().getRoundHandler().leavePlayer(player);
+            player.sendMessage(ChatColor.RED + "Could not return you to the course.");
+            return true;
+        }
+        plugin().diagnosticReports().noteRoundEvent(this.round, RoundEvent.RECONNECTED, absence.stage());
+        if (usesRoulette() && id.equals(thrower(currentTeam())) && !inFlight()) drawRouletteDisc(player);
+        this.spectating.resume(player);
+        message(ChatColor.GREEN + player.getName() + " rejoined the round.");
+        if (!showLieOptions(player)) {
+            String name = playerName(thrower(currentTeam()));
+            if (name != null && !turnBlocked())
+                player.sendMessage(ChatColor.AQUA + (id.equals(thrower(currentTeam())) ? "Your throw. Aim again from your lie." : "Up now: " + name + "."));
+        }
+        return true;
+    }
+
+    private Stage recoveryStage(Player player) {
+        if (this.spectating.replaying()) return Stage.REPLAY;
+        if (RoundPresentation.isPreviewing(player)) return Stage.PREVIEW;
+        if (inFlight()) return Stage.FLIGHT;
+        if (choosingLie() != null) return Stage.LIE_CHOICE;
+        return plugin().activeMeter(player.getUniqueId()) == null ? Stage.TURN : Stage.AIM;
+    }
+
+    String reconnectStatus() {
+        Team choosing = choosingLie();
+        UUID waiting = choosing == null ? thrower(currentTeam())
+                : choosing.getTeamMembers().stream().filter(this.absences::containsKey).findFirst().orElse(null);
+        Absence absence = this.absences.get(waiting);
+        if (absence == null) return null;
+        long seconds = Math.max(0, (absence.expiresAt() - System.currentTimeMillis() + 999) / 1000);
+        return absence.player().getName() + " reconnecting • " + seconds + "s";
+    }
+
+    private void updateTurnClock(long now) {
+        Team choosing = choosingLie();
+        boolean waiting = choosing == null ? this.absences.containsKey(thrower(currentTeam()))
+                : choosing.getTeamMembers().stream().anyMatch(this.absences::containsKey);
+        if (waiting) {
+            if (this.pausedAt == 0) this.pausedAt = now;
+        } else if (this.pausedAt != 0) {
+            this.deadline += now - this.pausedAt;
+            this.pausedAt = 0;
+        }
+    }
+
+    private void resetTurnClock(int seconds) {
+        long now = System.currentTimeMillis();
+        this.deadline = now + seconds * 1000L;
+        this.pausedAt = 0;
+        updateTurnClock(now);
+    }
+
     public void turnChanged() {
         turnChanged(true);
     }
     private void turnChanged(boolean preparePosition) {
-        deadline = System.currentTimeMillis() + Math.max(10, plugin().getConfig().getInt("turn-timeout-seconds", 90)) * 1000L;
-        if (preparePosition) RoundPresentation.prepareTurn(round);
+        turnChangedSilently();
+        if (preparePosition) RoundPresentation.prepareTurn(this.round);
         Team team = currentTeam();
         UUID id = thrower(team);
         Player player = id == null ? null : Bukkit.getPlayer(id);
-        if (player != null) {
-            if (usesRoulette()) drawRouletteDisc(player);
-            String suffix = usesPairedAttempts() ? " • " + format.label()
+        String name = playerName(id);
+        if (name != null) {
+            if (usesRoulette() && player != null) drawRouletteDisc(player);
+            String suffix = usesPairedAttempts() ? " • " + this.format.label()
                     : team.getMaximumPlayers() > 1 ? " • Alternate shot" : "";
-            message("§e" + player.getName() + "'s turn" + suffix);
+            message("§e" + name + "'s turn" + suffix);
+            if (player != null && preparePosition && this.format != null && this.format.usesDoublesTeams())
+                player.sendTitle("§aYour throw", "§fAt your lie • Right-click to aim", 2, 24, 8);
         }
     }
     public void startHole() {
         clearRouletteDraw();
-        hole = round.getCurrentHole();
-        flyover = null;
-        mandatoryGate = round.getCourse().isCustom() ? null : round.getCourse().grid().mandatoryGate(hole);
-        clearedGate.clear();
-        World world = round.world();
-        if (round.getCourse() instanceof CustomCourse custom) customMarkers.show(custom, world, hole);
-        wind = courseEvents.startHole(plugin().getConfig(), world, hole);
-        message(ChatColor.GRAY + wind.description());
-        if (mandatoryGate != null)
+        this.hole = this.round.getCurrentHole();
+        this.flyover = null;
+        this.mandatoryGate = this.round.getCourse().isCustom() ? null : this.round.getCourse().grid().mandatoryGate(this.hole);
+        this.clearedGate.clear();
+        World world = this.round.world();
+        if (this.round.getCourse() instanceof CustomCourse custom) this.customMarkers.show(custom, world, this.hole);
+        this.wind = this.courseEvents.startHole(plugin().getConfig(), world, this.hole);
+        message(ChatColor.GRAY + this.wind.description());
+        if (this.mandatoryGate != null)
             message("§6Mandatory route • Throw through the gold gate. A miss adds one stroke and sends you to the aqua drop zone.");
-        lies.clear();
-        lastThrower.clear();
-        pairedShotTurn = null;
-        for (Team team : round.getTeams()) lies.put(team, round.getCourse().tee(world, hole));
-        // The lifecycle positions every player (or starts the preview) immediately after this.
-        // Avoid multiple conflicting teleports in the same tick at a hole transition.
+        this.lies.clear();
+        this.lastThrower.clear();
+        this.pairedShotTurn = null;
+        for (Team team : this.round.getTeams()) this.lies.put(team, this.round.getCourse().tee(world, this.hole));
         turnChanged(false);
     }
 
     HoleFlyover flyover(World world, int holeNumber) {
-        if (flyover == null) flyover = new HoleFlyover(round.getCourse(), world, holeNumber);
-        return flyover;
+        if (this.flyover == null) this.flyover = new HoleFlyover(this.round.getCourse(), world, holeNumber);
+        return this.flyover;
     }
     public String validate(Player player) {
-        if (round.isOver() || round.getState() != RoundState.START) return "This round is not accepting throws.";
-        if (RoundPresentation.isPreviewing(round)) return "Wait for the preview, or use /ndg skip.";
-        if (spectating.replaying()) return "Wait for the instant replay, or use /ndg skip to exit your camera.";
-        if (shot != null) return "Wait for the disc to land.";
-        if (basketCelebration != null) return "Wait for the basket celebration.";
+        if (this.round.isOver() || this.round.getState() != RoundState.START) return "This round is not accepting throws.";
+        if (RoundPresentation.isPreviewing(this.round)) return "Wait for the preview, or use /ndg skip.";
+        if (this.spectating.replaying()) return "Wait for the instant replay, or use /ndg skip to exit your camera.";
+        if (this.shot != null) return "Wait for the disc to land.";
+        if (this.basketCelebration != null) return "Wait for the basket celebration.";
         Team team = team(player.getUniqueId());
-        if (round instanceof SingleThrowRound single && team != null && single.hasFinishedHole(team))
-            return "Your " + format.label() + " attempt is complete. Wait for the next hole.";
-        if (round instanceof EliminationRound elimination && team != null && elimination.isSafe(team))
+        if (this.round instanceof SingleThrowRound single && team != null && single.hasFinishedHole(team))
+            return "Your " + this.format.label() + " attempt is complete. Wait for the next hole.";
+        if (this.round instanceof EliminationRound elimination && team != null && elimination.isSafe(team))
             return "You are safe this hole. Wait for the shootout to finish.";
-        if (team == null || !round.isTurn(team)) return "It is not your team's turn.";
+        if (team == null || !this.round.isTurn(team)) return "It is not your team's turn.";
         if (choosingLie() == team) return "Choose a lie with /ndg lie 1 or /ndg lie 2.";
         if (!player.getUniqueId().equals(thrower(team))) return usesPairedAttempts()
-                ? "Your teammate throws next in " + format.label() + "." : "Your teammate throws next (alternate shot).";
+                ? "Your teammate throws next in " + this.format.label() + "." : "Your teammate throws next (alternate shot).";
         if (usesOneDisc() && lockedDisc(player.getUniqueId()) == null)
             return "Choose your disc in /ndg bag before throwing.";
         if (usesRoulette() && rouletteDisc(player.getUniqueId()) == null)
@@ -254,7 +363,7 @@ public final class RoundPlayState {
         Location lie = lie(team);
         if (lie == null || player.getWorld() != lie.getWorld() || player.getLocation().distanceSquared(lie) > 2.25)
             return "Return to your lie with /ndg lie.";
-        if (mandatoryPending(team) && mandatoryGate.side(player.getLocation().getX(), player.getLocation().getZ()) > 0)
+        if (mandatoryPending(team) && this.mandatoryGate.side(player.getLocation().getX(), player.getLocation().getZ()) > 0)
             return "Release from the tee side of the gold gate. Use /ndg lie.";
         return null;
     }
@@ -262,23 +371,23 @@ public final class RoundPlayState {
         String error = validate(player);
         if (error != null) { player.sendMessage("§c" + error); return false; }
         Team team = team(player.getUniqueId());
-        gateCrossing = MandatoryGate.Crossing.NONE;
-        shot = new Shot(player.getUniqueId(), hole, team, lie(team), player.getLocation(),
+        this.gateCrossing = MandatoryGate.Crossing.NONE;
+        this.shot = new Shot(player.getUniqueId(), this.hole, team, lie(team), player.getLocation(),
                 practiceContext(player.getUniqueId()), releaseQuality);
         return true;
     }
-    public void failedShot() { spectating.abortFlight(); shot = null; turnChanged(); }
+    public void failedShot() { this.spectating.abortFlight(); this.shot = null; turnChanged(); }
 
-    public boolean mandatoryPending(Team team) { return mandatoryGate != null && !clearedGate.contains(team); }
+    public boolean mandatoryPending(Team team) { return this.mandatoryGate != null && !this.clearedGate.contains(team); }
 
     public boolean trackGate(Location from, Location to) {
-        if (shot != null && gateCrossing == MandatoryGate.Crossing.NONE && mandatoryPending(shot.team()))
-            gateCrossing = mandatoryGate.crossing(from, to);
-        return gateCrossing == MandatoryGate.Crossing.MISSED;
+        if (this.shot != null && this.gateCrossing == MandatoryGate.Crossing.NONE && mandatoryPending(this.shot.team()))
+            this.gateCrossing = this.mandatoryGate.crossing(from, to);
+        return this.gateCrossing == MandatoryGate.Crossing.MISSED;
     }
 
     private void announceGateClear(Team team) {
-        if (!clearedGate.add(team)) return;
+        if (!this.clearedGate.add(team)) return;
         for (UUID id : team.getTeamMembers()) {
             Player member = Bukkit.getPlayer(id);
             if (member != null) member.sendMessage(ChatColor.GREEN + "Mandatory gate cleared.");
@@ -302,52 +411,52 @@ public final class RoundPlayState {
 
     private void resolve(Player player, Location landing, boolean goal, DiscType disc, String technique,
                          Stance stance, boolean hazardContact, boolean expiredInAir) {
-        Shot completed = shot;
-        if (completed == null || !completed.player().equals(player.getUniqueId()) || completed.hole() != round.getCurrentHole() || round.isOver()) return;
+        Shot completed = this.shot;
+        if (completed == null || !completed.player().equals(player.getUniqueId()) || completed.hole() != this.round.getCurrentHole() || this.round.isOver()) return;
         boolean gateDue = mandatoryPending(completed.team());
-        boolean passedGate = gateDue && gateCrossing == MandatoryGate.Crossing.PASSED;
-        boolean missedGate = gateDue && !passedGate && (gateCrossing == MandatoryGate.Crossing.MISSED
-                || goal || mandatoryGate.side(landing.getX(), landing.getZ()) > 0);
+        boolean passedGate = gateDue && this.gateCrossing == MandatoryGate.Crossing.PASSED;
+        boolean missedGate = gateDue && !passedGate && (this.gateCrossing == MandatoryGate.Crossing.MISSED
+                || goal || this.mandatoryGate.side(landing.getX(), landing.getZ()) > 0);
         goal &= !missedGate;
-        if (ghosts != null) ghosts.record(completed.player(), completed.hole(), spectating.recordedFrames());
-        var clip = spectating.finishFlight(stance, goal);
-        shot = null;
+        if (this.ghosts != null) this.ghosts.record(completed.player(), completed.hole(), this.spectating.recordedFrames());
+        var clip = this.spectating.finishFlight(stance, goal);
+        this.shot = null;
         clearRouletteDraw();
-        lastThrower.put(completed.team(), completed.player());
+        this.lastThrower.put(completed.team(), completed.player());
         ScoreCard card = round.getScoreCardByTeam(completed.team());
         card.recordParticipation(completed.player());
-        var type = round.getCourse().tileAt(landing);
+        var type = this.round.getCourse().tileAt(landing);
         boolean hazard = !goal && (missedGate || hazardContact || type.isHazard());
-        Location finish = goal ? round.getCourse().basket(landing.getWorld(), completed.hole()) : landing;
+        Location finish = goal ? this.round.getCourse().basket(landing.getWorld(), completed.hole()) : landing;
         double distance = ThrowFeedback.distance(completed.release(), finish);
         recordAnalytics(completed, landing, stance, type, goal, hazard, expiredInAir, distance);
-        if (disc != null && !(round instanceof SetupTestRound))
+        if (disc != null && !(this.round instanceof SetupTestRound) && !(this.round instanceof ClubhouseRound))
             awardPractice(player, disc, technique, hazard, goal, stance, completed.practice());
-        if (usesPairedAttempts() && (!goal || format == RoundFormat.WORST_SHOT)) {
+        if (usesPairedAttempts() && (!goal || this.format == RoundFormat.WORST_SHOT)) {
             recordPairedAttempt(player, completed, landing, goal, hazard, missedGate, passedGate && !hazard, distance, clip);
             return;
         }
         if (passedGate && !hazard) announceGateClear(completed.team());
         if (usesPairedAttempts()) {
-            pairedShotTurn = null;
+            this.pairedShotTurn = null;
             card.trackStroke();
         }
         if (goal) {
             ThrowFeedback.send(player, completed.releaseQuality(), distance, "Basket • Hole complete");
             scoreBasket(player, card, landing.getWorld(), distance, clip);
             return;
-        } else if (round instanceof ClosestToPinRound closest && expiredInAir && !hazard) {
+        } else if (this.round instanceof ClosestToPinRound closest && expiredInAir && !hazard) {
             closest.miss(completed.team(), "flight ended in the air");
             ThrowFeedback.send(player, completed.releaseQuality(), distance, "Flight ended in the air • Attempt complete");
-        } else if (round instanceof SingleThrowRound single) {
+        } else if (this.round instanceof SingleThrowRound single) {
             single.finishThrow(completed.team(), landing, hazard);
             ThrowFeedback.send(player, completed.releaseQuality(), distance,
                     (missedGate ? "Mandatory gate missed" : hazard ? hazardLabel(landing) : "Landing: " + lieTerrain(landing)) + " • Attempt complete");
         } else {
             Location next;
             if (missedGate) {
-                next = mandatoryGate.dropLie(landing.getWorld());
-                clearedGate.add(completed.team());
+                next = this.mandatoryGate.dropLie(landing.getWorld());
+                this.clearedGate.add(completed.team());
                 card.addPenalty(1);
                 message("§cMandatory gate missed. One penalty stroke. Play from the aqua drop zone.");
             } else if (hazard) {
@@ -355,8 +464,8 @@ public final class RoundPlayState {
                 chargeObPenalty(card, completed.player());
                 message("§cHazard or out of bounds. One penalty stroke. Replay the previous lie.");
             } else next = legalLie(completed, landing, passedGate);
-            lies.put(completed.team(), next);
-            RoundPresentation.teleportTeamToLie(player, round, next);
+            this.lies.put(completed.team(), next);
+            RoundPresentation.teleportTeamToLie(player, this.round, next);
             boolean atLimit = card.getCurrentStrokes() >= maxStrokes();
             String result = atLimit ? "Stroke limit • Hole complete"
                     : (!missedGate && (hazard || next.equals(completed.origin())) ? "Previous lie: " : "New lie: ") + describeLie(next);
@@ -364,23 +473,23 @@ public final class RoundPlayState {
             ThrowFeedback.send(player, completed.releaseQuality(), distance, result);
             if (atLimit) finishHole(completed.team(), "Stroke limit");
         }
-        round.nextTurn();
+        this.round.nextTurn();
     }
 
     private String describeLie(Location lie) {
-        var basket = round.getCourse().basket(lie.getWorld(), hole);
+        var basket = this.round.getCourse().basket(lie.getWorld(), hole);
         return lieTerrain(lie) + " • " + Math.round(lie.distance(basket)) + " blocks to basket";
     }
 
     private Location legalLie(Shot shot, Location landing, boolean passedGate) {
-        Location next = round.getCourse().safeLie(landing, shot.origin());
-        return !passedGate && mandatoryPending(shot.team()) && mandatoryGate.side(next.getX(), next.getZ()) > 0 ? shot.origin() : next;
+        Location next = this.round.getCourse().safeLie(landing, shot.origin());
+        return !passedGate && mandatoryPending(shot.team()) && this.mandatoryGate.side(next.getX(), next.getZ()) > 0 ? shot.origin() : next;
     }
 
     private String lieTerrain(Location lie) {
-        var course = round.getCourse();
-        if (mandatoryGate != null && lie.distanceSquared(mandatoryGate.dropLie(lie.getWorld())) < .01) return "Drop zone";
-        if (lie.distanceSquared(course.tee(lie.getWorld(), hole)) < .01) return "Tee";
+        var course = this.round.getCourse();
+        if (this.mandatoryGate != null && lie.distanceSquared(this.mandatoryGate.dropLie(lie.getWorld())) < .01) return "Drop zone";
+        if (lie.distanceSquared(course.tee(lie.getWorld(), this.hole)) < .01) return "Tee";
         TileTypes tile = course.tileAt(lie);
         if (course.isCustom() && tile == TileTypes.FAIRWAY) {
             Material floor = lie.getBlock().getRelative(org.bukkit.block.BlockFace.DOWN).getType();
@@ -401,7 +510,7 @@ public final class RoundPlayState {
     }
 
     private String hazardLabel(Location landing) {
-        TileTypes tile = round.getCourse().tileAt(landing);
+        TileTypes tile = this.round.getCourse().tileAt(landing);
         if (tile == TileTypes.OUT_OF_BOUNDS) return "Out of bounds";
         Material block = landing.getBlock().getType();
         if (tile == TileTypes.WATER || block == Material.WATER) return "Water hazard";
@@ -411,38 +520,39 @@ public final class RoundPlayState {
 
     private void recordAnalytics(Shot completed, Location landing, Stance stance, TileTypes type,
                                  boolean goal, boolean hazard, boolean expiredInAir, double distance) {
-        var course = round.getCourse();
+        var course = this.round.getCourse();
         Location tee = course.tee(landing.getWorld(), completed.hole());
         boolean atTee = completed.origin().distanceSquared(tee) < .01;
-        boolean fault = hazard || expiredInAir && round instanceof ClosestToPinRound;
+        boolean fault = hazard || expiredInAir && this.round instanceof ClosestToPinRound;
         boolean fairway = !course.isCustom() && !expiredInAir && (type == TileTypes.FAIRWAY || type == TileTypes.PIN)
                 && landing.getY() <= course.grid().surfaceHeight(landing.getBlockX(), landing.getBlockZ()) + 1.3;
         RoundAnalytics.Finish finish = goal ? RoundAnalytics.Finish.BASKET
                 : fault ? RoundAnalytics.Finish.FAULT : fairway ? RoundAnalytics.Finish.FAIRWAY : RoundAnalytics.Finish.OTHER;
-        analytics.computeIfAbsent(completed.player(), ignored -> new RoundAnalytics())
+        this.analytics.computeIfAbsent(completed.player(), ignored -> new RoundAnalytics())
                 .recordThrow(completed.hole(), atTee, stance == Stance.PUTT, finish, distance);
     }
 
     private void chargeObPenalty(ScoreCard card, UUID player) {
         card.addPenalty(1);
-        analytics.computeIfAbsent(player, ignored -> new RoundAnalytics()).recordPenalty();
+        this.analytics.computeIfAbsent(player, ignored -> new RoundAnalytics()).recordPenalty();
     }
 
     private void scoreBasket(Player player, ScoreCard card, World world, double distance, RoundSpectating.Clip clip) {
-        boolean scoredBefore = card.getHoleScores().containsKey(hole);
-        Bukkit.getPluginManager().callEvent(new GoalScoreEvent(player, hole, round, distance));
-        ScoreCard.Basket result = card.getBaskets().get(hole);
-        if (!scoredBefore && result != null && ghosts != null)
-            ghosts.announceHole(player.getUniqueId(), card, hole);
-        if (scoredBefore || result == null || round.isOver() || world.getPlayers().isEmpty()) {
-            round.nextTurn();
+        boolean scoredBefore = card.getHoleScores().containsKey(this.hole);
+        Bukkit.getPluginManager().callEvent(new GoalScoreEvent(player, this.hole, this.round, distance));
+        ScoreCard.Basket result = card.getBaskets().get(this.hole);
+        if (!scoredBefore && result != null && this.ghosts != null)
+            this.ghosts.announceHole(player.getUniqueId(), card, this.hole);
+        if (scoredBefore || result == null || this.round.isOver() || world.getPlayers().isEmpty()) {
+            this.round.nextTurn();
             return;
         }
-        Location basket = round.getCourse().basket(world, hole);
+        RoundPresentation.syncTurnModes(this.round, null);
+        Location basket = this.round.getCourse().basket(world, this.hole);
         showDecal(player, basket);
         playBasketBeat(basket, result.ace(), 0);
         int duration = result.ace() ? 24 : 12;
-        basketCelebration = new BukkitRunnable() {
+        this.basketCelebration = new BukkitRunnable() {
             private int elapsed;
 
             @Override public void run() {
@@ -469,11 +579,11 @@ public final class RoundPlayState {
     private void recordPairedAttempt(Player player, Shot completed, Location landing, boolean goal, boolean hazard,
                                      boolean missedGate, boolean passedGate, double distance, RoundSpectating.Clip clip) {
         Team team = completed.team();
-        if (pairedShotTurn == null) pairedShotTurn = new PairedShotTurn(team);
-        Location next = goal ? landing : missedGate ? mandatoryGate.dropLie(landing.getWorld())
+        if (this.pairedShotTurn == null) this.pairedShotTurn = new PairedShotTurn(team);
+        Location next = goal ? landing : missedGate ? this.mandatoryGate.dropLie(landing.getWorld())
                 : hazard ? completed.origin() : legalLie(completed, landing, passedGate);
         Outcome outcome = goal ? Outcome.BASKET : missedGate ? Outcome.MISSED_GATE : hazard ? Outcome.HAZARD : Outcome.LEGAL;
-        pairedShotTurn.record(new PairedShotTurn.Attempt(completed.player(), player.getName(), next, outcome,
+        this.pairedShotTurn.record(new PairedShotTurn.Attempt(completed.player(), player.getName(), next, outcome,
                 goal ? distance : 0, clip, passedGate));
         String result = goal ? "Basket reached • Team result pending" : missedGate ? "Mandatory gate missed • Drop zone if used"
                 : hazard
@@ -481,26 +591,28 @@ public final class RoundPlayState {
                 : "Candidate lie: " + describeLie(next);
         ThrowFeedback.send(player, completed.releaseQuality(), distance, result);
         if (hazard && !missedGate) player.sendMessage(ChatColor.YELLOW + "That attempt landed in a hazard.");
-        if (goal && pairedShotTurn.nextThrower() != null)
+        if (goal && this.pairedShotTurn.nextThrower() != null)
             message(ChatColor.GREEN + player.getName() + " reached the basket. Their teammate still has a throw.");
         continuePairedShotTurn(player);
     }
 
     private void continuePairedShotTurn(Player resolvingPlayer) {
-        if (pairedShotTurn.nextThrower() != null) {
+        if (this.pairedShotTurn.nextThrower() != null) {
             turnChanged();
             return;
         }
         if (pairedShotTurn.choosing()) return;
-        if (format == RoundFormat.WORST_SHOT) {
-            var selected = pairedShotTurn.worst(choiceBasket());
+        if (this.format == RoundFormat.WORST_SHOT) {
+            var selected = this.pairedShotTurn.worst(choiceBasket());
             if (selected.outcome() == Outcome.BASKET) {
                 Player scorer = resolvingPlayer != null && selected.player().equals(resolvingPlayer.getUniqueId())
                         ? resolvingPlayer : Bukkit.getPlayer(selected.player());
+                Absence absence = this.absences.get(selected.player());
+                if (scorer == null && absence != null) scorer = absence.player();
                 if (scorer == null) return;
-                ScoreCard card = round.getScoreCardByTeam(pairedShotTurn.team());
-                if (selected.clearsGate()) announceGateClear(pairedShotTurn.team());
-                pairedShotTurn = null;
+                ScoreCard card = this.round.getScoreCardByTeam(this.pairedShotTurn.team());
+                if (selected.clearsGate()) announceGateClear(this.pairedShotTurn.team());
+                this.pairedShotTurn = null;
                 card.trackStroke();
                 scoreBasket(scorer, card, selected.lie().getWorld(), selected.basketDistance(), selected.clip());
             } else {
@@ -508,15 +620,16 @@ public final class RoundPlayState {
             }
             return;
         }
-        var legal = pairedShotTurn.legalLies();
+        var legal = this.pairedShotTurn.legalLies();
         if (legal.size() < 2) {
-            commitPairedLie(pairedShotTurn.fallback(choiceBasket()), null);
+            commitPairedLie(this.pairedShotTurn.fallback(choiceBasket()), null);
             return;
         }
-        pairedShotTurn.openChoice();
+        this.pairedShotTurn.openChoice();
+        RoundPresentation.syncTurnModes(this.round, null);
         int seconds = Math.max(5, plugin().getConfig().getInt("best-shot-choice-seconds", 20));
-        deadline = System.currentTimeMillis() + seconds * 1000L;
-        for (UUID id : pairedShotTurn.team().getTeamMembers()) {
+        resetTurnClock(seconds);
+        for (UUID id : this.pairedShotTurn.team().getTeamMembers()) {
             Player player = Bukkit.getPlayer(id);
             if (player == null) continue;
             player.sendMessage(ChatColor.GOLD + "Choose a Best Shot lie within " + seconds + " seconds.");
@@ -526,14 +639,14 @@ public final class RoundPlayState {
     }
 
     private Location choiceBasket() {
-        return round.getCourse().basket(lies.get(pairedShotTurn.team()).getWorld(), hole);
+        return this.round.getCourse().basket(this.lies.get(this.pairedShotTurn.team()).getWorld(), this.hole);
     }
 
     public boolean showLieOptions(Player player) {
         Team team = choosingLie();
         if (team == null || !team.contains(player.getUniqueId())) return false;
         Location basket = choiceBasket();
-        var choices = pairedShotTurn.legalLies();
+        var choices = this.pairedShotTurn.legalLies();
         for (int index = 0; index < choices.size(); index++) {
             var choice = choices.get(index);
             int number = index + 1;
@@ -541,7 +654,7 @@ public final class RoundPlayState {
                     + Math.round(choice.lie().distance(basket)) + " blocks to the basket");
             button.setColor(index == 0 ? net.md_5.bungee.api.ChatColor.AQUA : net.md_5.bungee.api.ChatColor.YELLOW);
             button.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND,
-                    "/ndg lie " + number + " " + pairedShotTurn.choiceId()));
+                    "/ndg lie " + number + " " + this.pairedShotTurn.choiceId()));
             player.spigot().sendMessage(button);
         }
         player.sendMessage(ChatColor.GRAY + "Click a lie or use /ndg lie 1 or /ndg lie 2.");
@@ -550,15 +663,15 @@ public final class RoundPlayState {
 
     public void chooseLie(Player player, int number, String choiceId) {
         Team team = choosingLie();
-        if (team == null || !team.contains(player.getUniqueId()) || !round.isTurn(team)) {
+        if (team == null || !team.contains(player.getUniqueId()) || !this.round.isTurn(team)) {
             player.sendMessage(ChatColor.RED + "Your team does not have a lie to choose right now.");
             return;
         }
-        if (choiceId != null && !pairedShotTurn.choiceId().toString().equals(choiceId)) {
+        if (choiceId != null && !this.pairedShotTurn.choiceId().toString().equals(choiceId)) {
             player.sendMessage(ChatColor.RED + "That lie choice expired. Use /ndg lie to see the current options.");
             return;
         }
-        var choices = pairedShotTurn.legalLies();
+        var choices = this.pairedShotTurn.legalLies();
         if (number < 1 || number > choices.size()) {
             player.sendMessage(ChatColor.RED + "Choose lie 1 or 2.");
             return;
@@ -567,11 +680,11 @@ public final class RoundPlayState {
     }
 
     private void showLieMarkers() {
-        var choices = pairedShotTurn.legalLies();
+        var choices = this.pairedShotTurn.legalLies();
         for (int index = 0; index < choices.size(); index++) {
             var color = index == 0 ? Color.AQUA : Color.YELLOW;
             var marker = choices.get(index).lie().add(0, .85, 0);
-            for (UUID id : pairedShotTurn.team().getTeamMembers()) {
+            for (UUID id : this.pairedShotTurn.team().getTeamMembers()) {
                 Player player = Bukkit.getPlayer(id);
                 if (player != null && player.getWorld() == marker.getWorld())
                     player.spawnParticle(BukkitCompatibility.DUST, marker, 6, .16, .35, .16, 0, new Particle.DustOptions(color, 1));
@@ -580,35 +693,35 @@ public final class RoundPlayState {
     }
 
     private void commitPairedLie(PairedShotTurn.Attempt selected, String selection) {
-        Team team = pairedShotTurn.team();
-        pairedShotTurn = null;
-        ScoreCard card = round.getScoreCardByTeam(team);
+        Team team = this.pairedShotTurn.team();
+        this.pairedShotTurn = null;
+        ScoreCard card = this.round.getScoreCardByTeam(team);
         card.trackStroke();
         if (selected.outcome() == Outcome.MISSED_GATE) {
             card.addPenalty(1);
-            clearedGate.add(team);
+            this.clearedGate.add(team);
             message("§cTeam used a missed gate attempt. One penalty stroke. Play from the aqua drop zone.");
         } else if (selected.outcome() == Outcome.HAZARD) {
             chargeObPenalty(card, selected.player());
-            message(format == RoundFormat.WORST_SHOT
+            message(this.format == RoundFormat.WORST_SHOT
                     ? "§cWorst Shot used the hazard. One penalty stroke. Replay the previous lie."
                     : "§cBest Shot: no legal lie. One penalty stroke. Replay the previous lie.");
         } else {
             if (selected.clearsGate()) announceGateClear(team);
-            String result = selection == null ? (format == RoundFormat.WORST_SHOT ? "Worst Shot" : "Best Shot")
+            String result = selection == null ? (this.format == RoundFormat.WORST_SHOT ? "Worst Shot" : "Best Shot")
                     + " used " + selected.name() + "'s lie"
                     : selection + " (" + selected.name() + "'s throw)";
             message(ChatColor.GREEN + result + ".");
         }
         Location lie = selected.lie();
-        lies.put(team, lie);
-        RoundPresentation.teleportTeamToLie(team, round, lie);
+        this.lies.put(team, lie);
+        RoundPresentation.teleportTeamToLie(team, this.round, lie);
         if (card.getCurrentStrokes() >= maxStrokes()) finishHole(team, "Stroke limit");
-        round.nextTurn();
+        this.round.nextTurn();
     }
 
     private void showDecal(Player player, Location basket) {
-        var data = round.getPlayerDataManager().getDataByPlayer(player.getUniqueId());
+        var data = this.round.getPlayerDataManager().getDataByPlayer(player.getUniqueId());
         if (data == null) return;
         ScoreDecal decal = data.getDecalLocker().equipped();
         if (decal == ScoreDecal.NONE) return;
@@ -634,160 +747,170 @@ public final class RoundPlayState {
         player.sendMessage(ChatColor.GRAY + "Skill XP: " + summary);
     }
     public int maxStrokes() {
-        return round instanceof CompetitionRound competition ? competition.strokeLimit()
+        return this.round instanceof CompetitionRound competition ? competition.strokeLimit()
                 : Math.max(3, plugin().getConfig().getInt("max-strokes-per-hole", 12));
     }
     private void finishHole(Team team, String reason) {
-        if (round instanceof SingleThrowRound single) {
+        if (this.round instanceof SingleThrowRound single) {
             for (UUID id : team.getTeamMembers()) plugin().cancelMeter(id);
             single.miss(team, reason);
             return;
         }
-        ScoreCard card = round.getScoreCardByTeam(team);
-        if (card == null || card.getHoleScores().containsKey(hole)) return;
-        if (rouletteDraw != null && team.contains(rouletteDraw.player())) clearRouletteDraw();
-        if (pairedShotTurn != null && pairedShotTurn.team() == team) pairedShotTurn = null;
-        if (round instanceof MatchPlayRound match) {
+        ScoreCard card = this.round.getScoreCardByTeam(team);
+        if (card == null || card.getHoleScores().containsKey(this.hole)) return;
+        if (this.rouletteDraw != null && team.contains(this.rouletteDraw.player())) clearRouletteDraw();
+        if (this.pairedShotTurn != null && this.pairedShotTurn.team() == team) this.pairedShotTurn = null;
+        if (this.round instanceof MatchPlayRound match) {
             match.awardMatchHole(team, reason);
-            for (Team side : round.getTeams()) {
-                round.getScoreCardByTeam(side).resetCurrentStrokes();
+            for (Team side : this.round.getTeams()) {
+                this.round.getScoreCardByTeam(side).resetCurrentStrokes();
                 for (UUID id : side.getTeamMembers()) plugin().cancelMeter(id);
-                round.setTeamScored(hole, side);
+                this.round.setTeamScored(this.hole, side);
             }
             return;
         }
-        card.recordHoleScore(hole, maxStrokes(), round.getCourse().holePars().get(hole));
-        if (ghosts != null) ghosts.announceHole(team.getOwner(), card, hole);
+        card.recordHoleScore(this.hole, maxStrokes(), this.round.getCourse().holePars().get(this.hole));
+        if (this.ghosts != null) this.ghosts.announceHole(team.getOwner(), card, this.hole);
         card.resetCurrentStrokes();
         for (UUID id : team.getTeamMembers()) plugin().cancelMeter(id);
-        round.setTeamScored(hole, team);
+        this.round.setTeamScored(this.hole, team);
         message("§e" + reason + ": hole recorded at the stroke limit.");
     }
     public void concede(Player player) {
-        if (spectating.replaying()) { player.sendMessage(ChatColor.RED + "Wait for the instant replay to finish."); return; }
-        if (basketCelebration != null) { player.sendMessage("§cWait for the basket celebration."); return; }
-        if (shot != null || RoundPresentation.isPreviewing(round)) { player.sendMessage("§cWait for the shot or preview to finish."); return; }
+        if (this.spectating.replaying()) { player.sendMessage(ChatColor.RED + "Wait for the instant replay to finish."); return; }
+        if (this.basketCelebration != null) { player.sendMessage("§cWait for the basket celebration."); return; }
+        if (this.shot != null || RoundPresentation.isPreviewing(this.round)) { player.sendMessage("§cWait for the shot or preview to finish."); return; }
         Team team = team(player.getUniqueId());
-        if (team == null || !round.isTurn(team)) { player.sendMessage("§cConcede on your team's turn."); return; }
+        if (team == null || !this.round.isTurn(team)) { player.sendMessage("§cConcede on your team's turn."); return; }
         finishHole(team, "Hole conceded");
-        round.nextTurn();
+        this.round.nextTurn();
     }
     public void leave(UUID id) {
+        this.absences.remove(id);
         Team team = team(id);
         if (team == null) return;
-        if (round instanceof MatchPlayRound match) {
-            if (!round.isOver()) {
-                // A basket celebration can delay the next turn after both scores have already been committed.
-                if (round.getTeams().stream().allMatch(side -> round.getScoreCardByTeam(side).getHoleScores().containsKey(hole)))
+        if (this.round instanceof MatchPlayRound match) {
+            if (!this.round.isOver()) {
+                if (this.round.getTeams().stream().allMatch(side -> this.round.getScoreCardByTeam(side).getHoleScores().containsKey(this.hole)))
                     match.finishMatchHole();
                 match.score().forfeit(id);
-                NDGManager.getInstance().getRoundHandler().endRound(round);
+                NDGManager.getInstance().getRoundHandler().endRound(this.round);
             }
             return;
         }
-        EliminationRound elimination = round instanceof EliminationRound mode ? mode : null;
+        EliminationRound elimination = this.round instanceof EliminationRound mode ? mode : null;
         if (elimination != null) elimination.forfeit(id);
-        if (round instanceof WeeklyTournamentRound weekly) weekly.retainCompletedCard(id);
+        if (this.round instanceof WeeklyTournamentRound weekly) weekly.retainCompletedCard(id);
         Team current = currentTeam();
-        boolean interrupted = shot != null && shot.player().equals(id);
+        boolean interrupted = this.shot != null && this.shot.player().equals(id);
         removeParticipant(team, id);
-        if (round.getTeams().isEmpty()) {
+        if (this.round.getTeams().isEmpty()) {
             var handler = NDGManager.getInstance().getRoundHandler();
-            if (round instanceof WeeklyTournamentRound weekly && weekly.hasCompletedDepartures()) handler.endRound(round);
-            else handler.cancelRound(round);
-        } else if (elimination != null && round.getTeams().size() == 1) {
+            if (this.round instanceof WeeklyTournamentRound weekly && weekly.hasCompletedDepartures()) handler.endRound(this.round);
+            else handler.cancelRound(this.round);
+        } else if (elimination != null && this.round.getTeams().size() == 1) {
             var handler = NDGManager.getInstance().getRoundHandler();
-            if (Bukkit.getPlayer(round.getTeams().get(0).getOwner()) == null) handler.cancelRound(round);
-            else handler.endRound(round);
-        } else if (basketCelebration != null || spectating.replaying()) {
-            // The scheduled turn change will use the remaining teams.
+            if (Bukkit.getPlayer(this.round.getTeams().get(0).getOwner()) == null) handler.cancelRound(this.round);
+            else handler.endRound(this.round);
+        } else if (this.basketCelebration != null || this.spectating.replaying()) {
             return;
         } else if (usesPairedAttempts() && current == team && !team.getTeamMembers().isEmpty()) {
-            if (shot == null) {
-                if (pairedShotTurn == null) turnChanged();
+            if (this.shot == null) {
+                if (this.pairedShotTurn == null) turnChanged();
                 else continuePairedShotTurn(null);
             }
-        } else if ((current == team || interrupted) && shot == null) {
-            round.nextTurn();
+        } else if ((current == team || interrupted) && this.shot == null) {
+            this.round.nextTurn();
         } else {
-            ((normalmanv2.normalDiscGolf.common.round.DefaultRoundTurnManager) round.getRoundTurnManager()).reconcile();
+            ((normalmanv2.normalDiscGolf.common.round.DefaultRoundTurnManager) this.round.getRoundTurnManager()).reconcile();
         }
     }
 
-    void removeEliminated(Team team) { removeParticipant(team, team.getOwner()); }
+    public void removeEliminated(Team team) { removeParticipant(team, team.getOwner()); }
 
     private void removeParticipant(Team team, UUID id) {
+        this.absences.remove(id);
         plugin().cancelMeter(id);
-        courseEvents.removePlayer(id);
-        spectating.removePlayer(id);
-        if (ghosts != null) ghosts.remove(id);
-        roundBags.remove(id);
-        lockedDiscs.remove(id);
+        this.courseEvents.removePlayer(id);
+        this.spectating.removePlayer(id);
+        if (this.ghosts != null) this.ghosts.remove(id);
+        this.roundBags.remove(id);
+        this.lockedDiscs.remove(id);
         if (rouletteDisc(id) != null) clearRouletteDraw();
-        shotSetups.remove(id);
-        hud.remove(id);
-        if (shot != null && shot.player().equals(id)) {
-            spectating.abortFlight();
+        this.shotSetups.remove(id);
+        this.hud.remove(id);
+        if (this.shot != null && this.shot.player().equals(id)) {
+            this.spectating.abortFlight();
             DiscFlightManager.cleanupPlayer(id);
-            shot = null;
+            this.shot = null;
         }
         team.removePlayer(id);
         if (team.getTeamMembers().isEmpty()) {
-            if (pairedShotTurn != null && pairedShotTurn.team() == team) pairedShotTurn = null;
-            round.removeTeam(team);
-            round.getRoundScoreCardManager().removeScoreCard(team);
-            lies.remove(team);
-            lastThrower.remove(team);
+            if (this.pairedShotTurn != null && this.pairedShotTurn.team() == team) this.pairedShotTurn = null;
+            this.round.removeTeam(team);
+            this.round.getRoundScoreCardManager().removeScoreCard(team);
+            this.lies.remove(team);
+            this.lastThrower.remove(team);
         }
     }
     public void tick() {
-        if (round.isOver()) return;
-        for (Team team : new ArrayList<>(round.getTeams())) for (UUID id : new ArrayList<>(team.getTeamMembers()))
-            if (Bukkit.getPlayer(id) == null) leave(id);
-        if (round.isOver()) return;
-        if (hole != round.getCurrentHole()) startHole();
-        courseEvents.tick();
-        if (RoundPresentation.isPreviewing(round) || spectating.replaying()) turnChangedSilently();
-        if (shot == null && basketCelebration == null && !spectating.replaying() && System.currentTimeMillis() >= deadline && currentTeam() != null) {
+        if (this.round.isOver()) return;
+        long now = System.currentTimeMillis();
+        for (Team team : new ArrayList<>(this.round.getTeams())) for (UUID id : new ArrayList<>(team.getTeamMembers())) {
+            if (this.round.isOver()) return;
+            Absence absence = this.absences.get(id);
+            if (absence != null && now >= absence.expiresAt()) {
+                plugin().diagnosticReports().noteRoundEvent(this.round, RoundEvent.GRACE_EXPIRED, absence.stage());
+                message(ChatColor.YELLOW + absence.player().getName() + "'s reconnect window expired.");
+                leave(id);
+            } else if (absence == null && Bukkit.getPlayer(id) == null) leave(id);
+        }
+        if (this.round.isOver()) return;
+        if (this.hole != this.round.getCurrentHole()) startHole();
+        this.courseEvents.tick();
+        if (RoundPresentation.isPreviewing(this.round) || this.spectating.replaying()) turnChangedSilently();
+        updateTurnClock(now);
+        if (this.pausedAt == 0 && this.shot == null && this.basketCelebration == null && !this.spectating.replaying() && now >= this.deadline && currentTeam() != null) {
             if (choosingLie() != null)
-                commitPairedLie(pairedShotTurn.fallback(choiceBasket()), "Choice timed out. Best Shot selected the closer lie");
+                commitPairedLie(this.pairedShotTurn.fallback(choiceBasket()), "Choice timed out. Best Shot selected the closer lie");
             else {
                 finishHole(currentTeam(), "Turn timed out");
-                round.nextTurn();
+                this.round.nextTurn();
             }
-            if (round.isOver()) return;
+            if (this.round.isOver()) return;
         }
         if (choosingLie() != null) showLieMarkers();
-        if (ghosts != null) ghosts.tick();
-        hud.update(Math.max(0, (deadline - System.currentTimeMillis()) / 1000));
+        if (this.ghosts != null) this.ghosts.tick();
+        this.hud.update(Math.max(0, (this.deadline - (this.pausedAt == 0 ? now : this.pausedAt)) / 1000));
     }
     private void turnChangedSilently() {
-        deadline = System.currentTimeMillis() + Math.max(10, plugin().getConfig().getInt("turn-timeout-seconds", 90)) * 1000L;
+        resetTurnClock(Math.max(10, plugin().getConfig().getInt("turn-timeout-seconds", 90)));
     }
     public void message(String text) {
-        for (Team team : round.getTeams()) for (UUID id : team.getTeamMembers()) {
+        for (Team team : this.round.getTeams()) for (UUID id : team.getTeamMembers()) {
             Player player = Bukkit.getPlayer(id); if (player != null) player.sendMessage(text);
         }
     }
     public void dispose() {
-        customMarkers.clear();
-        spectating.dispose();
-        if (ghosts != null) ghosts.clear();
-        courseEvents.dispose();
-        if (basketCelebration != null) {
-            basketCelebration.cancel();
-            basketCelebration = null;
+        this.customMarkers.clear();
+        this.spectating.dispose();
+        if (this.ghosts != null) this.ghosts.clear();
+        this.courseEvents.dispose();
+        if (this.basketCelebration != null) {
+            this.basketCelebration.cancel();
+            this.basketCelebration = null;
         }
-        for (Team team : round.getTeams()) for (UUID id : team.getTeamMembers()) plugin().cancelMeter(id);
-        shot = null;
-        pairedShotTurn = null;
-        lies.clear();
-        lastThrower.clear();
-        roundBags.clear();
-        lockedDiscs.clear();
-        rouletteDraw = null;
-        shotSetups.clear();
-        analytics.clear();
-        hud.dispose();
+        for (Team team : this.round.getTeams()) for (UUID id : team.getTeamMembers()) plugin().cancelMeter(id);
+        this.shot = null;
+        this.pairedShotTurn = null;
+        this.lies.clear();
+        this.lastThrower.clear();
+        this.roundBags.clear();
+        this.lockedDiscs.clear();
+        this.rouletteDraw = null;
+        this.shotSetups.clear();
+        this.analytics.clear();
+        this.absences.clear();
+        this.hud.dispose();
     }
 }

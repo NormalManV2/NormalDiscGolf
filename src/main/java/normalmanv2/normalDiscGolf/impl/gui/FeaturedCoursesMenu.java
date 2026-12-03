@@ -50,6 +50,8 @@ public final class FeaturedCoursesMenu extends InventoryGUI {
             ShopItems.navigate(player, getInventory(), () -> ClubhouseMenu.open(player));
         } else if (left && slot == 46) {
             ShopItems.navigate(player, getInventory(), () -> player.performCommand("ndg featured challenge"));
+        } else if (left && slot == 47) {
+            ShopItems.navigate(player, getInventory(), () -> player.performCommand("ndg tour"));
         } else if (left && slot == 48 && page > 0) {
             page--;
             render(manager);
@@ -89,6 +91,8 @@ public final class FeaturedCoursesMenu extends InventoryGUI {
         menu.setItem(45, ShopItems.icon(Material.ARROW, ChatColor.YELLOW + "Back to Clubhouse"));
         menu.setItem(46, ShopItems.icon(Material.CLOCK, ChatColor.AQUA + "Featured Challenge",
                 ChatColor.GRAY + "See this week's layout and leaderboard."));
+        menu.setItem(47, ShopItems.icon(Material.OAK_LEAVES, ChatColor.AQUA + "Clubhouse Tour",
+                ChatColor.GRAY + "Play three featured layouts across the weekend"));
         if (page > 0) menu.setItem(48, ShopItems.icon(Material.ARROW, ChatColor.YELLOW + "Previous Page"));
         if (page + 1 < pages()) menu.setItem(50, ShopItems.icon(Material.ARROW, ChatColor.YELLOW + "Next Page"));
         if (manager) menu.setItem(53, ShopItems.icon(Material.PAPER, ChatColor.AQUA + "Pin by Share Code"));

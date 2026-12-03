@@ -7,7 +7,12 @@ import java.util.List;
 import java.util.Objects;
 
 public record CourseGenerationSettings(CourseTerrain terrain, int elevation, int fairwayWidth,
-                                       double obstacleDensity, double hazardDensity, List<HoleArchetype> archetypes) {
+                                       double obstacleDensity, double hazardDensity, List<HoleArchetype> archetypes,
+                                       double distanceScale) {
+    public static final double DEFAULT_DISTANCE_SCALE = 1.0;
+    public static final double MIN_DISTANCE_SCALE = 0.65;
+    public static final double MAX_DISTANCE_SCALE = 1.35;
+
     public CourseGenerationSettings {
         Objects.requireNonNull(terrain);
         elevation = Bounds.clamp(elevation, 0, 32);
@@ -15,6 +20,13 @@ public record CourseGenerationSettings(CourseTerrain terrain, int elevation, int
         obstacleDensity = density(obstacleDensity, terrain.obstacles);
         hazardDensity = density(hazardDensity, terrain.hazards);
         archetypes = archetypes.isEmpty() ? List.of(HoleArchetype.values()) : List.copyOf(archetypes);
+        distanceScale = Double.isFinite(distanceScale)
+                ? Bounds.clamp(distanceScale, MIN_DISTANCE_SCALE, MAX_DISTANCE_SCALE) : DEFAULT_DISTANCE_SCALE;
+    }
+
+    public CourseGenerationSettings(CourseTerrain terrain, int elevation, int fairwayWidth,
+                                    double obstacleDensity, double hazardDensity, List<HoleArchetype> archetypes) {
+        this(terrain, elevation, fairwayWidth, obstacleDensity, hazardDensity, archetypes, DEFAULT_DISTANCE_SCALE);
     }
 
     private static double density(double value, double fallback) {

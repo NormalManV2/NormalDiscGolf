@@ -19,7 +19,7 @@ import java.util.Locale;
 import java.util.logging.Level;
 
 final class AdminCommand {
-    private static final List<String> ACTIONS = List.of("wizard", "backup", "upgrade", "diagnostics", "status", "check", "list", "get", "set", "reset", "apply");
+    static final List<String> ACTIONS = List.of("wizard", "backup", "upgrade", "diagnostics", "status", "check", "list", "get", "set", "reset", "apply");
 
     private AdminCommand() {}
 
@@ -133,6 +133,10 @@ final class AdminCommand {
         sender.sendMessage(ChatColor.GOLD + "NormalDiscGolf setup");
         sender.sendMessage(ChatColor.GRAY + "Default course • " + course.holes() + " holes • " + course.terrains().stream()
                 .map(terrain -> terrain.label()).collect(java.util.stream.Collectors.joining(", ")));
+        var choices = plugin.setupWizard().choices(config);
+        if (choices.missingProfile()) sender.sendMessage(ChatColor.YELLOW
+                + "Default preset is missing. Using base course settings. Check course.profile or open the Setup Wizard.");
+        else if (!choices.profile().isEmpty()) sender.sendMessage(ChatColor.GRAY + "Default preset • " + choices.profile());
         sender.sendMessage(ChatColor.GRAY + "Clubhouse • " + (manager.getClubhouse().available() ? "Ready"
                 : config.getBoolean("clubhouse.enabled", true) ? "Unavailable" : "Disabled"));
         String pack;

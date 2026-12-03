@@ -115,8 +115,7 @@ final class ProfileAdminCommand {
         } else if (args.length == 4 && args[1].equalsIgnoreCase("skill")) {
             options = new PlayerSkills(1, 5).asMap().keySet().stream().sorted().toList();
         }
-        String prefix = args[args.length - 1].toLowerCase(Locale.ROOT);
-        return options.stream().filter(option -> option.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
+        return options;
     }
 
     static void help(CommandSender sender) {

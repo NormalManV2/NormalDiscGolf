@@ -7,11 +7,16 @@ public record ShotSetup(Angle angle, Stance stance, boolean timing, boolean prev
     public static final double PUTTING_RANGE = 15;
 
     public enum Angle {
-        FLAT(0), HYZER(1), ANHYZER(-1);
+        FLAT(0, "Flat"), HYZER(1, "Hyzer"), ANHYZER(-1, "Anhyzer");
 
         private final int bank;
-        Angle(int bank) { this.bank = bank; }
+        private final String label;
+        Angle(int bank, String label) {
+            this.bank = bank;
+            this.label = label;
+        }
         public int bank() { return bank; }
+        public String label() { return label; }
         // Positive bank lowers the edge on the thrower's right, in the disc's forward frame.
         int signedBank(boolean forehand) { return forehand ? bank : -bank; }
         public Angle next() { return values()[(ordinal() + 1) % values().length]; }

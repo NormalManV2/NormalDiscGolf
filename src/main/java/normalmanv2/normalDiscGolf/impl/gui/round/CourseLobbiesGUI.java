@@ -9,6 +9,7 @@ import normalmanv2.normalDiscGolf.impl.course.grid.CourseGenerationProfile;
 import normalmanv2.normalDiscGolf.impl.course.grid.CourseTerrain;
 import normalmanv2.normalDiscGolf.impl.course.grid.HoleArchetype;
 import normalmanv2.normalDiscGolf.impl.gui.InventoryGUI;
+import normalmanv2.normalDiscGolf.impl.gui.PrivateLobbyMenu;
 import normalmanv2.normalDiscGolf.impl.manager.round.queue.RoundQueueManager;
 import normalmanv2.normalDiscGolf.impl.resourcepack.MenuSkin;
 import normalmanv2.normalDiscGolf.impl.round.RoundFormat;
@@ -35,11 +36,13 @@ final class CourseLobbiesGUI extends InventoryGUI {
     private int page;
     private CourseTerrain selectedTerrain;
     private int presetPage;
+    private boolean privateLobby;
     private BukkitTask refresh;
 
-    CourseLobbiesGUI(RoundFormat format) {
+    CourseLobbiesGUI(RoundFormat format, boolean privateLobby) {
         super(MenuSkin.LOBBIES);
         this.format = format;
+        this.privateLobby = privateLobby;
     }
 
     @Override public void onOpen(InventoryOpenEvent event) {
@@ -96,7 +99,7 @@ final class CourseLobbiesGUI extends InventoryGUI {
             }
         }
         button(45, Material.ARROW, "&eBack to modes",
-                viewer -> NDGManager.getInstance().getGuiManager().openGUI(new RoundPickerGUI(), viewer));
+                viewer -> NDGManager.getInstance().getGuiManager().openGUI(new RoundPickerGUI(privateLobby), viewer));
         if (page > 0) button(46, Material.ARROW, "&ePrevious page", viewer -> { page--; redraw(viewer, true); });
         if (currentLobby != null) button(47, Material.BARRIER, "&cLeave queue", viewer -> {
             viewer.performCommand("ndg leave");
@@ -104,18 +107,21 @@ final class CourseLobbiesGUI extends InventoryGUI {
         });
         button(48, Material.EMERALD, "&aQuick Join", viewer -> queue(viewer, ""),
                 "&7Join a match or create a lobby if needed.");
-        button(49, Material.COMPASS, "&bNew Lobby", viewer -> queue(viewer, " new"),
+        button(49, Material.COMPASS, "&bNew Lobby", viewer -> queue(viewer, newLobby()),
                 format == RoundFormat.DAILY ? "&7Start a new lobby on today's course." : "&7Use the server's course settings.");
+        visibilityButton();
         getInventory().setItem(50, new ItemBuilder(Material.BOOK).setDisplayName("&e" + format.label())
                 .setLore("&7Page " + (page + 1) + " / " + pages).build());
         if (page + 1 < pages) button(52, Material.ARROW, "&eNext page", viewer -> { page++; redraw(viewer, true); });
+        if (queue.readyCheck(player.getUniqueId()) != null)
+            button(53, Material.LIME_DYE, "&aPrivate Lobby Ready Check", PrivateLobbyMenu::open);
         populateInventory();
     }
 
     private void selectTerrain(Player player, CourseTerrain terrain) {
         var profiles = queue.lobbyProfiles(terrain);
         if (profiles.size() == 1 && profiles.get(0).id() == null) {
-            queue(player, " new " + terrain.id());
+            queue(player, newLobby() + " " + terrain.id());
             return;
         }
         selectedTerrain = terrain;
@@ -139,15 +145,23 @@ final class CourseLobbiesGUI extends InventoryGUI {
             CourseGenerationProfile profile = profiles.get(index);
             var settings = profile.settings(terrain);
             Long seed = profile.fixedSeed();
-            String selection = " new " + terrain.id() + (profile.id() == null ? "" : " " + profile.id());
+            String selection = newLobby() + " " + terrain.id() + (profile.id() == null ? "" : " " + profile.id());
             var types = settings.archetypes().stream().map(HoleArchetype::label).toList();
             String holeTypes = types.size() <= 3 ? String.join(", ", types) : types.size() + " hole types";
-            List<String> lore = new ArrayList<>(List.of(
-                    "&7" + holeCount(queue.lobbyHoles(format, profile)) + " · " + (seed == null ? "Random seed" : "Seed " + seed),
-                    "&7Fairway " + settings.fairwayWidth() + " blocks · Elevation " + settings.elevation(),
-                    "&7Obstacles " + Math.round(settings.obstacleDensity() * 100) + "% · Hazards "
-                            + Math.round(settings.hazardDensity() * 100) + "%",
-                    "&7" + holeTypes));
+            List<String> lore = new ArrayList<>();
+            if (!profile.description().isEmpty()) lore.add("&f" + profile.description());
+            lore.add("&7" + holeCount(queue.lobbyHoles(format, profile)) + " · "
+                    + (seed == null ? "Random seed" : "Seed " + seed));
+            lore.add("&7Tee distance ×" + settings.distanceScale());
+            if (terrain != CourseTerrain.PARKLAND) {
+                lore.add("&7Fairway " + settings.fairwayWidth() + " blocks · Elevation " + settings.elevation());
+                lore.add("&7Obstacles " + Math.round(settings.obstacleDensity() * 100) + "% · Hazards "
+                        + Math.round(settings.hazardDensity() * 100) + "%");
+                lore.add("&7" + holeTypes);
+            }
+            if ((terrain == CourseTerrain.WOODLAND || terrain == CourseTerrain.DESERT)
+                    && format != RoundFormat.ACE_RACE && format != RoundFormat.CLOSEST_TO_PIN)
+                lore.add("&7Mandatory routes " + (profile.mandatoryRoutes() ? "on eligible holes" : "off"));
             if (profile.id() != null) lore.add("&8" + profile.id());
             button(9 + index % ROOMS_PER_PAGE, profile.id() == null ? Material.COMPASS : Material.BOOK,
                     "&a" + profile.label(), viewer -> queue(viewer, selection), lore.toArray(String[]::new));
@@ -160,7 +174,22 @@ final class CourseLobbiesGUI extends InventoryGUI {
         if (pages > 1) getInventory().setItem(50, new ItemBuilder(Material.PAPER)
                 .setDisplayName("&ePage " + (presetPage + 1) + " / " + pages).build());
         if (presetPage + 1 < pages) button(52, Material.ARROW, "&eNext page", viewer -> { presetPage++; drawPresets(); });
+        visibilityButton();
         populateInventory();
+    }
+
+    private String newLobby() {
+        return privateLobby ? " new private" : " new public";
+    }
+
+    private void visibilityButton() {
+        button(51, privateLobby ? Material.IRON_DOOR : Material.OAK_DOOR,
+                privateLobby ? "&bNew lobbies: Private" : "&aNew lobbies: Public", player -> {
+                    privateLobby = !privateLobby;
+                    redraw(player, true);
+                }, privateLobby ? "&7Party only. Starts sooner after the course is ready."
+                        : "&7Other players can join from the lobby browser.",
+                "&eClick to change visibility for new lobbies.");
     }
 
     private static String holeCount(int holes) { return holes + (holes == 1 ? " hole" : " holes"); }
@@ -168,8 +197,12 @@ final class CourseLobbiesGUI extends InventoryGUI {
     private void queue(Player player, String selection) {
         String before = lobbyId(player);
         player.performCommand("ndg queue " + format.id() + selection);
-        if (!Objects.equals(before, lobbyId(player))) player.closeInventory();
-        else redraw(player, true);
+        if (Objects.equals(before, lobbyId(player))) {
+            redraw(player, true);
+            return;
+        }
+        player.closeInventory();
+        if (queue.readyCheck(player.getUniqueId()) != null) PrivateLobbyMenu.open(player);
     }
 
     private String lobbyId(Player player) {

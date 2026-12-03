@@ -8,6 +8,22 @@ import java.util.Locale;
 public record HoleWind(double heading, double strength, double gustPhase, double gustAmplitude, double swayDegrees) {
     public static final HoleWind CALM = new HoleWind(0, 0, 0);
 
+    private enum Relative {
+        CALM("calm", "Calm"),
+        TAILWIND("tailwind", "Tailwind"),
+        HEADWIND("headwind", "Headwind"),
+        LEFT_TO_RIGHT("left-to-right crosswind", "Crosswind →"),
+        RIGHT_TO_LEFT("right-to-left crosswind", "Crosswind ←");
+
+        private final String description;
+        private final String hud;
+
+        Relative(String description, String hud) {
+            this.description = description;
+            this.hud = hud;
+        }
+    }
+
     public HoleWind(double heading, double strength, double gustPhase) {
         this(heading, strength, gustPhase, .22, 0);
     }
@@ -34,12 +50,22 @@ public record HoleWind(double heading, double strength, double gustPhase, double
     }
 
     public String relativeDirection(float aimYaw) {
-        if (strength == 0) return "calm";
+        Relative direction = relative(aimYaw);
+        return (direction != Relative.CALM && swayDegrees > 0 ? "shifting " : "") + direction.description;
+    }
+
+    public String hudDirection(float aimYaw) {
+        Relative direction = relative(aimYaw);
+        return direction.hud + (direction != Relative.CALM && swayDegrees > 0 ? " (gusts)" : "");
+    }
+
+    private Relative relative(float aimYaw) {
+        if (strength == 0) return Relative.CALM;
         double delta = Math.IEEEremainder(heading - aimYaw, 360);
         double angle = Math.abs(delta);
-        String direction = angle < 45 ? "tailwind" : angle >= 135 ? "headwind"
-                : delta > 0 ? "left-to-right crosswind" : "right-to-left crosswind";
-        return swayDegrees > 0 ? "shifting " + direction : direction;
+        if (angle < 45) return Relative.TAILWIND;
+        if (angle >= 135) return Relative.HEADWIND;
+        return delta > 0 ? Relative.LEFT_TO_RIGHT : Relative.RIGHT_TO_LEFT;
     }
 
     public String description(int readingLevel) {

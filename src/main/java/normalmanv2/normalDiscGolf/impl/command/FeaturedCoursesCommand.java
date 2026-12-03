@@ -27,6 +27,10 @@ final class FeaturedCoursesCommand {
             FeaturedChallengeCommand.execute(player, args, queueMessage);
             return;
         }
+        if (args.length >= 2 && java.util.List.of("holes", "hole-play", "hole-records", "hole-ghost").contains(args[1].toLowerCase(Locale.ROOT))) {
+            ClubhouseEventCommand.execute(sender, args);
+            return;
+        }
         if (args.length != 3) {
             usage(sender);
             return;

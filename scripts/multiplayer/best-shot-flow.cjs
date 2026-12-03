@@ -10,10 +10,13 @@ const latestThrower = () => players.find(player => player.name === observer.turn
 const shotTeam = () => teams.find(team => team.includes(latestThrower()))
 const ballPosition = state => state.bot.entity.position.clone()
 const sameLie = (first,second) => first.distanceTo(second)<.08
+const correctModes = () => players.every(state => state.bot.game.gameMode === (state === latestThrower() ? 'adventure' : 'spectator'))
+const attached = state => state.cameraId != null && state.cameraId !== state.bot.entity.id
 
 for (const state of players) {
   state.choices = new Map()
   state.markers = new Map()
+  state.bot._client.on('camera', packet => { state.cameraId = packet.cameraId })
   state.bot.on('message', message => {
     const choice = JSON.stringify(message.json).match(/\/ndg lie ([12]) ([a-f0-9-]{36})/)
     if (choice) state.choices.set(Number(choice[1]),choice[0])
@@ -34,7 +37,7 @@ async function invitePair([captain, partner]) {
 async function waitForPlayer(action, response) {
   const before = observer.turns.length
   await action()
-  await until(() => observer.turns.length > before, 'next Best Shot thrower')
+  await until(() => observer.turns.length > before && correctModes(), 'only the next Best Shot thrower can play')
   if (response) assert.ok(response(latestThrower()), 'the correct teammate or opponent throws next')
 }
 
@@ -65,6 +68,7 @@ async function pickFromPair(timeout) {
   await release(second,shortShot(second.bot,45,-.20))
   await until(() => first.messages.slice(before).some(line=>line.startsWith('Choose a Best Shot lie')),
     'choice opens after the second throw')
+  await until(() => players.every(state => state.bot.game.gameMode === 'spectator'), 'everyone spectates during lie selection')
   await until(() => team.every(state=>state.choices.has(1) && state.choices.has(2) && state.markers.has(1) && state.markers.has(2)),
     'both teammates get clickable choices and markers')
   assert.ok(!sameLie(first.markers.get(1),first.markers.get(2)), 'the two choices have distinct positions')
@@ -86,7 +90,7 @@ async function pickFromPair(timeout) {
     await command(second,second.choices.get(chosenNumber).slice('/ndg '.length),/selected lie/)
     await command(first,'lie 1',/Your team does not have a lie/)
   }
-  await until(() => observer.turns.length>next && !team.includes(latestThrower()),'other team gets its turn after the choice')
+  await until(() => observer.turns.length>next && !team.includes(latestThrower()) && correctModes(),'other team gets its turn after the choice')
   await checkStrokes(team,1)
   for (const state of team)
     assert.ok(sameLie(await returnToLie(state),selected),state.name+' can return to the selected shared lie')
@@ -122,7 +126,7 @@ async function main() {
   assert.equal(observer.bot.game.gameMode,observer.original.mode,'one pair waits for an opponent')
   await command(teams[1][0],'queue best-shot',/Your party has been queued for Best Shot Doubles/)
   await until(() => players.every(state=>state.messages.some(line=>line.startsWith('Best Shot Doubles.')))
-    && players.every(state=>state.bot.game.gameMode==='adventure') && latestThrower(), 'round starts with four players',120000)
+    && latestThrower() && correctModes(), 'round starts with one thrower and three spectators',120000)
   await pause(500)
   assert.ok(ballPosition(latestThrower()).distanceTo(tee)<2,'seed 41 opening tee')
   for (const state of players) await command(state,'shot timing on',/timing on/)
@@ -154,6 +158,41 @@ async function main() {
   await observer.bot.clickWindow(53,0,0)
   await until(() => records.slots[9]?.name==='paper','new Best Shot scorecard appears')
   console.log('PASS: four-client Best Shot Doubles completed with two real baskets, final scores, rewards, a Clubhouse record, and restoration')
+  observer.bot.closeWindow(records)
+  if (process.env.NDG_TEAM_REPLAY !== '1') return
+
+  const turn = observer.turns.length
+  await command(teams[0][0], 'queue best-shot', /Your party has been queued/)
+  await command(teams[1][0], 'queue best-shot', /Your party has been queued/)
+  await until(() => observer.turns.length > turn && correctModes(), 'teams requeue with a single active thrower', 120000)
+  const shooter = latestThrower()
+  const optedOut = players.find(state => !shotTeam().includes(state))
+  for (const state of players) await command(state,'shot timing on',/timing on/)
+  await command(optedOut, 'replay off', /Instant replays: off/)
+  await returnToLie(shooter)
+  const shot = await basketShot(shooter.bot)
+  assert.ok(shot, 'a real ace is available from the tee')
+  const start = observer.messages.length
+  await release(shooter, shot)
+  const viewers = players.filter(state => state !== optedOut)
+  await until(() => viewers.every(attached), 'three team members attach to the ace replay')
+  assert.equal(optedOut.bot.game.gameMode, 'spectator')
+  assert.ok(!attached(optedOut), 'replay opt-out leaves the player spectating independently')
+  for (const state of viewers) {
+    assert.equal(state.cameraId, shooter.cameraId, 'all replay viewers share the same camera')
+    assert.equal(state.bot.entities[state.cameraId]?.name, 'item_display', 'the camera uses a renderless display')
+  }
+  const previous = shooter.bot.entities[shooter.cameraId].position.clone()
+  await until(() => attached(shooter) && shooter.bot.entities[shooter.cameraId]?.position.distanceTo(previous) > 2,
+    'team replay camera follows the moving shot', 2500)
+  await command(viewers.find(state => state !== shooter), 'skip')
+  await until(() => observer.turns.length > turn + 1 && correctModes() && players.every(state => !attached(state)),
+    'replay hands the round back to the next thrower')
+  await command(latestThrower(), 'concede', /Hole conceded/)
+  await until(() => observer.messages.slice(start).includes('Round complete!'), 'replayed round completes')
+  await until(() => players.every(({bot, original}) => bot.game.gameMode === original.mode
+    && bot.entity.position.distanceTo(original.position) < 2), 'both teams return to the lobby')
+  console.log('PASS: a team ace replay shared a moving display camera, respected opt-out, and restored spectator and throwing modes')
 }
 
 main().catch(error => { console.error(error); process.exitCode=1 }).finally(async () => {

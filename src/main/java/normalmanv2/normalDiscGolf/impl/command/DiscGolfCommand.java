@@ -2,7 +2,7 @@ package normalmanv2.normalDiscGolf.impl.command;
 
 import normalmanv2.normalDiscGolf.api.round.GameRound;
 import normalmanv2.normalDiscGolf.api.team.Team;
-import normalmanv2.normalDiscGolf.common.command.AbstractCommand;
+import normalmanv2.normalDiscGolf.common.command.PluginCommandHandler;
 import normalmanv2.normalDiscGolf.common.invite.Invite;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
 import normalmanv2.normalDiscGolf.impl.admin.AdminSettings;
@@ -17,22 +17,14 @@ import normalmanv2.normalDiscGolf.impl.gui.BagMenu;
 import normalmanv2.normalDiscGolf.impl.gui.ClubhouseMenu;
 import normalmanv2.normalDiscGolf.impl.gui.FeaturedCoursesMenu;
 import normalmanv2.normalDiscGolf.impl.gui.PlayGuide;
+import normalmanv2.normalDiscGolf.impl.gui.PrivateLobbyMenu;
 import normalmanv2.normalDiscGolf.impl.gui.RoundScorecardMenu;
 import normalmanv2.normalDiscGolf.impl.gui.RoundSummaryMenu;
 import normalmanv2.normalDiscGolf.impl.event.PlayerQueueRoundEvent;
 import normalmanv2.normalDiscGolf.impl.gui.round.RoundPickerGUI;
 import normalmanv2.normalDiscGolf.impl.manager.party.PartyManager;
 import normalmanv2.normalDiscGolf.impl.manager.round.queue.RoundQueueManager;
-import normalmanv2.normalDiscGolf.impl.round.MatchPlayRound;
-import normalmanv2.normalDiscGolf.impl.round.EliminationRound;
-import normalmanv2.normalDiscGolf.impl.round.AceRaceRound;
-import normalmanv2.normalDiscGolf.impl.round.ClosestToPinRound;
-import normalmanv2.normalDiscGolf.impl.round.ArcadeRound;
-import normalmanv2.normalDiscGolf.impl.round.DailyRound;
-import normalmanv2.normalDiscGolf.impl.round.BestShotRound;
-import normalmanv2.normalDiscGolf.impl.round.RoundFormat;
-import normalmanv2.normalDiscGolf.impl.round.RoundImpl;
-import normalmanv2.normalDiscGolf.impl.round.RoundPresentation;
+import normalmanv2.normalDiscGolf.impl.round.*;
 import normalmanv2.normalDiscGolf.impl.player.PlayerData;
 import normalmanv2.normalDiscGolf.impl.player.PlayerSkills;
 import normalmanv2.normalDiscGolf.impl.player.score.PDGARating;
@@ -49,6 +41,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -56,215 +49,445 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.StringJoiner;
 import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
-public class DiscGolfCommand extends AbstractCommand {
+public class DiscGolfCommand implements PluginCommandHandler {
 
     private static final Duration PARTY_INVITE_DURATION = Duration.ofSeconds(60);
+    private static final List<String> GHOST_ACTIONS = List.of("on", "off", "play", "compare");
+    private static final Predicate<CommandSender> PLAYER = sender -> sender instanceof Player;
+    private static final Predicate<CommandSender> FEATURED_MANAGER =
+            sender -> sender.hasPermission(FeaturedCoursesMenu.MANAGE_PERMISSION);
+    private static final Predicate<CommandSender> PROFILE_ADMIN =
+            sender -> sender.hasPermission(ProfileAdminCommand.PERMISSION);
 
-    public DiscGolfCommand(String command, String[] aliases, String description, String permission) {
-        super(command, aliases, description, permission);
+    private final Map<String, Route> routes = new LinkedHashMap<>();
+
+    public DiscGolfCommand() {
+        player("rounds", "menu", "", "Open the round picker.", (player, args) -> openMenu(player), none(), "play");
+        player("rounds", "queue", " [mode] [new [public|private] [terrain [preset]]]", "Join the queue or create a lobby.",
+                this::queuePlayer, DiscGolfCommand::queueSuggestions, "join");
+        player("rounds", "leave", "", "Leave the round queue.", (player, args) -> leaveQueue(player), none(), "dequeue");
+        player("rounds", "status", "", "Show your queue or round status.", (player, args) -> sendStatus(player), none());
+        player("rounds", "lobby", " [status|ready|unready|start]", "Open the private lobby ready check.",
+                this::privateLobby, options("status", "ready", "unready", "start"));
+        player("rounds", "party", " [invite|accept|decline|leave|status]", "Manage your party.",
+                this::handleParty, DiscGolfCommand::partySuggestions);
+        player("rounds", "score", " [text]", "Show your scorecard.", (player, args) -> sendScore(player, textView(args)),
+                options("text"), "scorecard");
+        player("rounds", "summary", " [text]", "Show your latest completed round.", this::summary, options("text"));
+        player("rounds", "rematch", " [same|new] [public|private]", "Queue another round from your latest generated course.",
+                this::rematch, (sender, args) -> {
+                    if (args.length == 2) return List.of("same", "new");
+                    if (args.length == 3 && (args[1].equalsIgnoreCase("same") || args[1].equalsIgnoreCase("new")))
+                        return List.of("public", "private");
+                    return List.of();
+                });
+        player("rounds", "shot", " [menu|angle|stance|timing|preview|wind|cancel]", "Set up a shot or check wind.",
+                (player, args) -> ShotCommand.execute(player, findActiveRound(player.getUniqueId()) instanceof RoundImpl round ? round : null, args),
+                (sender, args) -> ShotCommand.complete(args));
+        player("rounds", "camera", " [on|off]", "Toggle the disc-follow camera.", this::spectating, options("on", "off"));
+        player("rounds", "replay", " [on|off]", "Toggle automatic instant replays.", this::spectating, options("on", "off"));
+        player("rounds", "skip", "", "Exit a flyover, disc camera, or replay.", (player, args) -> skip(player), none());
+        player("rounds", "lie", " [1|2]", "Return to your lie or choose a lie in Best Shot Doubles.",
+                this::lie, this::lieSuggestions);
+        player("rounds", "concede", "", "Concede the current hole.", (player, args) -> {
+            if (findActiveRound(player.getUniqueId()) instanceof RoundImpl round) round.play().concede(player);
+        }, none());
+        player("rounds", "quit", "", "Forfeit and leave your round.",
+                (player, args) -> NDGManager.getInstance().getRoundHandler().leavePlayer(player), none());
+        player("rounds", "cancel", "", "Cancel a solo round. Multiplayer cancellation requires permission.",
+                (player, args) -> cancelRound(player), none());
+
+        player("clubhouse", "clubhouse", " [visit]", "Open the clubhouse or travel there.",
+                this::clubhouse, options("visit"));
+        player("clubhouse", "guide", " [lesson|retry|skip]", "Review controls or replay the putting lesson.",
+                this::guide, options("lesson", "retry", "skip"));
+        player("clubhouse", "practice", " [tee <id>|repeat|compare|ladder|targets|leave]", "Practice between rounds.",
+                this::practice, DiscGolfCommand::practiceSuggestions);
+        player("clubhouse", "shop", " [buy|pack <disc>]", "Browse rotating stock, buy discs, or add one to your bag.",
+                this::shop, DiscGolfCommand::shopSuggestions);
+        player("clubhouse", "bag", "", "Pack owned discs or select one for your shot.",
+                (player, args) -> BagMenu.open(player), none());
+        player("clubhouse", "decals", " [buy|equip|preview <decal>]", "Browse and equip score decals.",
+                this::decals, DiscGolfCommand::decalSuggestions);
+        player("clubhouse", "pack", " [status|retry]", "Check or retry resource pack delivery.",
+                this::resourcePack, options("status", "retry"));
+        player("clubhouse", "career", "", "Show your division, rating, and skills.",
+                (player, args) -> sendProfile(player), none());
+        route("clubhouse", "profile", "", "Show player progress or administer profiles with permission.",
+                PLAYER.or(PROFILE_ADMIN), this::profile, ProfileAdminCommand::complete, "stats");
+
+        player("courses", "course", " [list|play|create|edit]", "Browse or edit custom courses.",
+                (player, args) -> CourseCommand.execute(player, args, RoundQueueManager.QueueResult::message),
+                (sender, args) -> CourseCommand.complete((Player) sender, args));
+        player("courses", "library", " [code <code>|ghost]", "Browse saved courses, preview a share code, or view your ghost.",
+                this::library, DiscGolfCommand::librarySuggestions);
+        route("courses", "featured", " [action]", "Browse featured layouts or manage the shelf with permission.",
+                PLAYER.or(FEATURED_MANAGER), (sender, args) -> FeaturedCoursesCommand.execute(sender, args, RoundQueueManager.QueueResult::message),
+                DiscGolfCommand::featuredSuggestions);
+        player("courses", "friend", " [record|preview|play|ghost]", "Create or play a friend challenge.",
+                ClubhouseEventCommand::execute, DiscGolfCommand::friendSuggestions);
+        route("courses", "tour", " [action]", "Play a clubhouse tour or schedule one with permission.",
+                PLAYER.or(FEATURED_MANAGER), ClubhouseEventCommand::execute, DiscGolfCommand::tourSuggestions);
+
+        player("competition", "daily", " [play|leaderboard|ghost]", "Play today's course or view the daily leaderboard.",
+                this::daily, (sender, args) -> DailyCourseCommand.complete(args));
+        player("competition", "tournament", " [signup|withdraw|standings|status]", "Enter the weekly tournament or view standings.",
+                WeeklyTournamentCommand::execute, (sender, args) -> WeeklyTournamentCommand.complete(args));
+        player("competition", "season", " [leaderboard|history]", "View season standings, rewards, and history.",
+                RankedSeasonCommand::execute, (sender, args) -> RankedSeasonCommand.complete(args));
+        route("server", "admin", " [action]", "Configure NDG, run setup, and manage backups.",
+                sender -> sender.hasPermission(AdminSettings.PERMISSION), AdminCommand::execute, AdminCommand::complete);
+        route("", "help", " [topic|command]", "Find commands and syntax.",
+                sender -> true, this::help, this::helpSuggestions);
     }
 
     @Override
     public void execute(CommandSender sender, String[] args) {
-        if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
-            this.sendHelp(sender);
+        if (args.length == 0) {
+            help(sender, args);
             return;
         }
-
-        if ((args[0].equalsIgnoreCase("profile") || args[0].equalsIgnoreCase("stats")) && args.length > 1) {
-            ProfileAdminCommand.execute(sender, args);
+        Route route = routes.get(args[0].toLowerCase(Locale.ROOT));
+        if (route == null) {
+            sender.sendMessage(ChatColor.YELLOW + "Unknown disc golf command. Use /ndg help for command topics.");
             return;
         }
-
-        if (args[0].equalsIgnoreCase("featured")) {
-            FeaturedCoursesCommand.execute(sender, args, RoundQueueManager.QueueResult::message);
-            return;
-        }
-        if (args[0].equalsIgnoreCase("admin")) {
-            AdminCommand.execute(sender, args);
-            return;
-        }
-
-        if (!(sender instanceof Player player)) {
-            sender.sendMessage("Only players can use disc golf gameplay commands.");
-            return;
-        }
-
-        switch (args[0].toLowerCase(Locale.ROOT)) {
-            case "queue", "join" -> this.queuePlayer(player, args);
-            case "leave", "dequeue" -> this.leaveQueue(player);
-            case "menu", "play" -> this.openMenu(player);
-            case "status" -> this.sendStatus(player);
-            case "score", "scorecard" -> this.sendScore(player, textView(args));
-            case "summary" -> {
-                var summary = NDGManager.getInstance().getPlayerDataManager().getOrCreatePlayerData(player.getUniqueId()).getLatestRoundSummary();
-                if (summary == null) player.sendMessage(ChatColor.YELLOW + "Finish a round to see a round summary.");
-                else if (textView(args)) summary.sendTo(player);
-                else RoundSummaryMenu.open(player, summary);
-            }
-            case "career", "profile", "stats" -> this.sendProfile(player);
-            case "shop" -> this.shop(player, args);
-            case "decals" -> this.decals(player, args);
-            case "bag" -> BagMenu.open(player);
-            case "clubhouse" -> {
-                if (args.length == 2 && args[1].equalsIgnoreCase("visit")) NDGManager.getInstance().getClubhouse().visit(player);
-                else ClubhouseMenu.open(player);
-            }
-            case "library" -> {
-                if (args.length >= 2 && args[1].equalsIgnoreCase("ghost"))
-                    CourseRecordsCommand.ghost(player, findActiveRound(player.getUniqueId()), args);
-                else CourseLibraryCommand.execute(player, args, RoundQueueManager.QueueResult::message);
-            }
-            case "practice" -> practice(player, args);
-            case "guide" -> guide(player, args);
-            case "course" -> CourseCommand.execute(player, args, RoundQueueManager.QueueResult::message);
-            case "daily" -> {
-                if (args.length == 2 && args[1].equalsIgnoreCase("play")) this.queuePlayer(player, new String[]{"queue", "daily"});
-                else if (args.length >= 2 && args[1].equalsIgnoreCase("ghost"))
-                    DailyCourseCommand.ghost(player, findActiveRound(player.getUniqueId()), args);
-                else DailyCourseCommand.leaderboard(player, args);
-            }
-            case "tournament" -> WeeklyTournamentCommand.execute(player, args);
-            case "season" -> RankedSeasonCommand.execute(player, args);
-            case "shot" -> ShotCommand.execute(player,
-                    findActiveRound(player.getUniqueId()) instanceof RoundImpl round ? round : null, args);
-            case "pack" -> this.resourcePack(player, args);
-            case "party" -> this.handleParty(player, args);
-            case "cancel" -> this.cancelRound(player);
-            case "camera", "replay" -> this.spectating(player, args);
-            case "skip" -> {
-                RoundPresentation.skip(player);
-                if (findActiveRound(player.getUniqueId()) instanceof RoundImpl round)
-                    round.play().spectating().skip(player.getUniqueId());
-                else NDGManager.getInstance().getClubhouse().skipRangeCamera(player.getUniqueId());
-            }
-            case "lie" -> {
-                GameRound active = this.findActiveRound(player.getUniqueId());
-                if (active instanceof normalmanv2.normalDiscGolf.impl.round.RoundImpl impl) {
-                    if (args.length > 1) {
-                        int choice = switch (args[1]) {
-                            case "1" -> 1;
-                            case "2" -> 2;
-                            default -> 0;
-                        };
-                        if (args.length > 3) player.sendMessage(ChatColor.RED + "Use /ndg lie 1 or /ndg lie 2.");
-                        else impl.play().chooseLie(player, choice, args.length == 3 ? args[2] : null);
-                        break;
-                    }
-                    if (impl.play().showLieOptions(player)) break;
-                    if (impl.play().inFlight()) { player.sendMessage("§cWait for the disc to land."); break; }
-                    if (impl.play().spectating().replaying()) {
-                        player.sendMessage(ChatColor.RED + "Wait for the instant replay to finish.");
-                        break;
-                    }
-                    RoundPresentation.skip(player);
-                    if (impl.isOver()) break;
-                    var lie = impl.play().lie(impl.play().team(player.getUniqueId()));
-                    if (lie != null) player.teleport(lie);
-                }
-            }
-            case "concede" -> {
-                GameRound active = this.findActiveRound(player.getUniqueId());
-                if (active instanceof normalmanv2.normalDiscGolf.impl.round.RoundImpl impl) impl.play().concede(player);
-            }
-            case "quit" -> NDGManager.getInstance().getRoundHandler().leavePlayer(player);
-            default -> this.sendHelp(player);
-        }
+        route.action().accept(sender, args);
     }
 
     @Override
-    public List<String> onTabComplete(CommandSender sender, String[] args) {
-        if (args.length >= 2 && args[0].equalsIgnoreCase("admin"))
-            return matching(args[args.length - 1], AdminCommand.complete(sender, args));
-        if (args.length >= 2 && (args[0].equalsIgnoreCase("profile") || args[0].equalsIgnoreCase("stats"))) {
-            return ProfileAdminCommand.complete(sender, args);
-        }
+    public List<String> suggestions(CommandSender sender, String[] args) {
         if (args.length == 1) {
-            var commands = new ArrayList<>(List.of("queue", "leave", "menu", "guide", "status", "score", "summary", "career", "profile", "shop", "bag", "clubhouse", "library", "featured", "practice", "course", "daily", "tournament", "season", "decals", "pack", "party", "shot", "camera", "replay", "cancel", "skip", "lie", "concede", "quit", "help"));
-            if (sender.hasPermission(AdminSettings.PERMISSION)) commands.add("admin");
-            return matching(args[0], commands);
+            return routes.entrySet().stream().filter(entry -> entry.getValue().visible().test(sender))
+                    .map(Map.Entry::getKey).toList();
         }
-        if (args.length == 2 && args[0].equalsIgnoreCase("clubhouse")) return matching(args[1], List.of("visit"));
-        if (args.length == 2 && args[0].equalsIgnoreCase("guide")) return matching(args[1], List.of("lesson", "retry", "skip"));
-        if (args.length == 2 && args[0].equalsIgnoreCase("library")) return matching(args[1], List.of("code", "ghost"));
-        if (args.length == 3 && args[0].equalsIgnoreCase("library") && args[1].equalsIgnoreCase("ghost"))
-            return matching(args[2], List.of("on", "off", "play", "compare"));
-        if (args.length >= 2 && args[0].equalsIgnoreCase("featured")) {
-            if (args.length == 2) return matching(args[1], sender.hasPermission(FeaturedCoursesMenu.MANAGE_PERMISSION)
-                    ? List.of("challenge", "pin", "unpin") : List.of("challenge"));
-            if (args[1].equalsIgnoreCase("challenge")) {
-                if (args.length == 3) return matching(args[2], List.of("play", "records", "archive", "ghost"));
-                if (args.length == 4 && args[2].equalsIgnoreCase("ghost"))
-                    return matching(args[3], List.of("on", "off", "play", "compare"));
+        Route route = routes.get(args[0].toLowerCase(Locale.ROOT));
+        if (route == null || !route.visible().test(sender)) return List.of();
+        return route.suggestions().apply(sender, args);
+    }
+
+    private void player(String topic, String name, String parameters, String description,
+                        BiConsumer<Player, String[]> action, BiFunction<CommandSender, String[], List<String>> suggestions,
+                        String... aliases) {
+        route(topic, name, parameters, description, PLAYER, (sender, args) -> {
+            if (sender instanceof Player player) action.accept(player, args);
+            else sender.sendMessage(ChatColor.RED + "Only players can use /ndg " + name + ".");
+        }, suggestions, aliases);
+    }
+
+    private void route(String topic, String name, String parameters, String description, Predicate<CommandSender> visible,
+                       BiConsumer<CommandSender, String[]> action, BiFunction<CommandSender, String[], List<String>> suggestions,
+                       String... aliases) {
+        Route route = new Route(topic, name, parameters, description, visible, action, suggestions);
+        addRoute(name, route);
+        for (String alias : aliases) addRoute(alias, route);
+    }
+
+    private void addRoute(String name, Route route) {
+        if (routes.putIfAbsent(name, route) != null) throw new IllegalStateException("Duplicate NDG subcommand " + name);
+    }
+
+    private record Route(String topic, String name, String parameters, String description, Predicate<CommandSender> visible,
+                         BiConsumer<CommandSender, String[]> action, BiFunction<CommandSender, String[], List<String>> suggestions) {
+        void showUsage(CommandSender sender) {
+            sender.sendMessage(ChatColor.AQUA + "/ndg " + name + parameters + ChatColor.GRAY + " - " + description);
+        }
+    }
+
+    private static BiFunction<CommandSender, String[], List<String>> none() {
+        return (sender, args) -> List.of();
+    }
+
+    private static BiFunction<CommandSender, String[], List<String>> options(String... values) {
+        List<String> options = List.of(values);
+        return (sender, args) -> args.length == 2 ? options : List.of();
+    }
+
+    private List<Route> visibleRoutes(CommandSender sender) {
+        return routes.values().stream().distinct().filter(route -> route.visible().test(sender)).toList();
+    }
+
+    private List<String> helpSuggestions(CommandSender sender, String[] args) {
+        if (args.length != 2) return List.of();
+        return visibleRoutes(sender).stream()
+                .flatMap(route -> Stream.of(route.topic(), route.name())).filter(option -> !option.isEmpty()).toList();
+    }
+
+    private void help(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            sender.sendMessage(ChatColor.GOLD + "NormalDiscGolf commands");
+            if (sender instanceof Player) {
+                sender.sendMessage(ChatColor.GRAY + "Use /ndg menu to play or /ndg guide to learn the controls.");
+            }
+            String topics = visibleRoutes(sender).stream().map(Route::topic).filter(topic -> !topic.isEmpty())
+                    .distinct().collect(Collectors.joining("|"));
+            if (!topics.isEmpty()) sender.sendMessage(ChatColor.AQUA + "/ndg help <" + topics + "> or /ndg help <command>");
+            return;
+        }
+
+        String target = args[1].toLowerCase(Locale.ROOT);
+        var topicRoutes = visibleRoutes(sender).stream().filter(route -> route.topic().equals(target)).toList();
+        if (!topicRoutes.isEmpty()) {
+            topicRoutes.forEach(route -> route.showUsage(sender));
+            if (target.equals("rounds")) sender.sendMessage(ChatColor.AQUA + "/throwdisc [disc] [backhand|forehand]");
+            return;
+        }
+        Route route = routes.get(target);
+        if (route == null || !route.visible().test(sender)) {
+            sender.sendMessage(ChatColor.YELLOW + "Command or topic unavailable. Use /ndg help for available topics.");
+            return;
+        }
+        route.showUsage(sender);
+        switch (route.name()) {
+            case "queue" -> sender.sendMessage(ChatColor.GRAY + "Modes available through the queue: " + String.join(", ", queueFormats()));
+            case "profile" -> {
+                if (PROFILE_ADMIN.test(sender)) ProfileAdminCommand.help(sender);
+            }
+            case "admin" -> sender.sendMessage(ChatColor.GRAY + "Actions: " + String.join(", ", AdminCommand.ACTIONS));
+            case "featured" -> {
+                if (FEATURED_MANAGER.test(sender)) {
+                    sender.sendMessage(ChatColor.GRAY + "/ndg featured <pin|unpin> <code>");
+                }
+            }
+            case "tour" -> {
+                if (FEATURED_MANAGER.test(sender)) {
+                    sender.sendMessage(ChatColor.GRAY + "/ndg tour schedule <code> <code> <code>");
+                }
             }
         }
-        if (args.length == 2 && List.of("score", "scorecard", "summary").contains(args[0].toLowerCase(Locale.ROOT)))
-            return matching(args[1], List.of("text"));
-        if (args.length >= 2 && args[0].equalsIgnoreCase("practice")) {
-            if (args.length == 2) return matching(args[1], List.of("tee", "repeat", "compare", "leave"));
-            if (args.length == 3 && args[1].equalsIgnoreCase("tee")) return matching(args[2],
-                    Arrays.stream(PracticeTee.values()).filter(NDGManager.getInstance().getClubhouse()::available)
-                            .map(PracticeTee::id).toList());
-        }
-        if (args.length >= 2 && args[0].equalsIgnoreCase("shot"))
-            return matching(args[args.length - 1], ShotCommand.complete(args));
-        if (args.length >= 2 && args[0].equalsIgnoreCase("course") && sender instanceof Player player)
-            return matching(args[args.length - 1], CourseCommand.complete(player, args));
-        if (args.length >= 2 && args[0].equalsIgnoreCase("daily"))
-            return matching(args[args.length - 1], DailyCourseCommand.complete(args));
-        if (args.length >= 2 && args[0].equalsIgnoreCase("tournament"))
-            return matching(args[args.length - 1], WeeklyTournamentCommand.complete(args));
-        if (args.length >= 2 && args[0].equalsIgnoreCase("season"))
-            return matching(args[args.length - 1], RankedSeasonCommand.complete(args));
-        if (args.length == 2 && (args[0].equalsIgnoreCase("camera") || args[0].equalsIgnoreCase("replay")))
-            return matching(args[1], List.of("on", "off"));
+    }
 
-        if (args[0].equalsIgnoreCase("shop")) {
-            if (args.length == 2) return matching(args[1], List.of("buy", "pack"));
-            if (args.length == 3) return matching(args[2],
-                    NDGManager.getInstance().getDiscCatalog().models().stream().map(DiscModel::id).toList());
-        }
-        if (args.length == 2 && args[0].equalsIgnoreCase("pack")) return matching(args[1], List.of("status", "retry"));
-        if (args[0].equalsIgnoreCase("decals")) {
-            if (args.length == 2) return matching(args[1], List.of("buy", "equip", "preview"));
-            if (args.length == 3) return matching(args[2], Arrays.stream(ScoreDecal.values()).map(ScoreDecal::id).toList());
-        }
+    private void profile(CommandSender sender, String[] args) {
+        if (args.length > 1) ProfileAdminCommand.execute(sender, args);
+        else if (sender instanceof Player player) sendProfile(player);
+        else help(sender, new String[]{"help", "profile"});
+    }
 
-        if (args[0].equalsIgnoreCase("queue")) {
-            if (args.length == 2) return matching(args[1], Arrays.stream(RoundFormat.values())
-                    .filter(RoundFormat::canQueueDirectly).map(RoundFormat::id).toList());
-            RoundFormat format = RoundFormat.parse(args[1]);
-            if (format == null || !format.canQueueDirectly()) return List.of();
-            if (args.length == 3) return matching(args[2], List.of("new"));
-            if (format == RoundFormat.DAILY || !"new".equalsIgnoreCase(args[2])) return List.of();
-            var queue = NDGManager.getInstance().getRoundQueueManager();
-            if (args.length == 4) return matching(args[3], queue.availableTerrains().stream().map(CourseTerrain::id).toList());
-            CourseTerrain terrain = CourseTerrain.parse(args[3]);
-            if (args.length == 5 && terrain != null)
-                return matching(args[4], queue.lobbyProfiles(terrain).stream()
-                        .map(CourseGenerationProfile::id)
-                        .filter(Objects::nonNull).toList());
-            return List.of();
+    private void summary(Player player, String[] args) {
+        var summary = NDGManager.getInstance().getPlayerDataManager().getOrCreatePlayerData(player.getUniqueId()).getLatestRoundSummary();
+        if (summary == null) player.sendMessage(ChatColor.YELLOW + "Finish a round to see a round summary.");
+        else if (textView(args)) summary.sendTo(player);
+        else RoundSummaryMenu.open(player, summary);
+    }
+
+    private void privateLobby(Player player, String[] args) {
+        if (args.length == 1) {
+            PrivateLobbyMenu.open(player);
+            return;
         }
-        if (args.length == 2 && args[0].equalsIgnoreCase("lie") && sender instanceof Player player
+        var queue = NDGManager.getInstance().getRoundQueueManager();
+        String action = args[1].toLowerCase(Locale.ROOT);
+        if (args.length != 2) {
+            player.sendMessage(ChatColor.YELLOW + "Use /ndg lobby [status|ready|unready|start].");
+            return;
+        }
+        switch (action) {
+            case "status" -> {
+                var status = queue.readyCheck(player.getUniqueId());
+                if (status == null) player.sendMessage(ChatColor.YELLOW + "You do not have a private lobby.");
+                else {
+                    player.sendMessage(ChatColor.AQUA + (status.courseReady() ? "Course ready" : "Preparing course"));
+                    for (var member : status.players()) player.sendMessage(ChatColor.GRAY + member.name()
+                            + (status.leader().equals(member.id()) ? " (leader)" : "")
+                            + " • " + (member.ready() ? "Ready" : "Waiting"));
+                }
+            }
+            case "ready", "unready" -> {
+                if (!queue.setReady(player, action.equals("ready")))
+                    player.sendMessage(ChatColor.YELLOW + "You do not have a private lobby.");
+            }
+            case "start" -> {
+                String failure = queue.startPrivateLobby(player);
+                if (failure != null) player.sendMessage(ChatColor.YELLOW + failure);
+            }
+            default -> player.sendMessage(ChatColor.YELLOW + "Use /ndg lobby [status|ready|unready|start].");
+        }
+    }
+
+    private void rematch(Player player, String[] args) {
+        if (args.length == 1) {
+            summary(player, args);
+            return;
+        }
+        boolean same = args[1].equalsIgnoreCase("same");
+        if ((!same && !args[1].equalsIgnoreCase("new")) || args.length > 3 || args.length == 3 && !isVisibility(args[2])) {
+            player.sendMessage(ChatColor.YELLOW + "Use /ndg rematch <same|new> [public|private].");
+            return;
+        }
+        var manager = NDGManager.getInstance();
+        var summary = manager.getPlayerDataManager().getOrCreatePlayerData(player.getUniqueId()).getLatestRoundSummary();
+        if (summary == null || summary.rematch() == null) {
+            player.sendMessage(ChatColor.YELLOW + "Finish a generated recreational round to use a rematch.");
+            return;
+        }
+        boolean privateLobby = args.length == 3 ? args[2].equalsIgnoreCase("private") : summary.rematch().privateLobby();
+        var result = manager.getRoundQueueManager().rematch(player, summary, same, privateLobby);
+        if (result != RoundQueueManager.QueueResult.SUCCESS) player.sendMessage(ChatColor.RED + result.message());
+    }
+
+    private void clubhouse(Player player, String[] args) {
+        if (args.length == 2 && args[1].equalsIgnoreCase("visit")) NDGManager.getInstance().getClubhouse().visit(player);
+        else ClubhouseMenu.open(player);
+    }
+
+    private void library(Player player, String[] args) {
+        if (args.length >= 2 && args[1].equalsIgnoreCase("ghost"))
+            CourseRecordsCommand.ghost(player, findActiveRound(player.getUniqueId()), args);
+        else CourseLibraryCommand.execute(player, args, RoundQueueManager.QueueResult::message);
+    }
+
+    private void daily(Player player, String[] args) {
+        if (args.length == 2 && args[1].equalsIgnoreCase("play")) queuePlayer(player, new String[]{"queue", "daily"});
+        else if (args.length >= 2 && args[1].equalsIgnoreCase("ghost"))
+            DailyCourseCommand.ghost(player, findActiveRound(player.getUniqueId()), args);
+        else DailyCourseCommand.leaderboard(player, args);
+    }
+
+    private void skip(Player player) {
+        RoundPresentation.skip(player);
+        if (findActiveRound(player.getUniqueId()) instanceof RoundImpl round) round.play().spectating().skip(player.getUniqueId());
+        else NDGManager.getInstance().getClubhouse().skipRangeCamera(player.getUniqueId());
+    }
+
+    private void lie(Player player, String[] args) {
+        if (!(findActiveRound(player.getUniqueId()) instanceof RoundImpl round)) return;
+        if (args.length > 1) {
+            int choice = switch (args[1]) {
+                case "1" -> 1;
+                case "2" -> 2;
+                default -> 0;
+            };
+            if (args.length > 3) player.sendMessage(ChatColor.RED + "Use /ndg lie 1 or /ndg lie 2.");
+            else round.play().chooseLie(player, choice, args.length == 3 ? args[2] : null);
+            return;
+        }
+        if (round.play().showLieOptions(player)) return;
+        if (round.play().inFlight()) {
+            player.sendMessage(ChatColor.RED + "Wait for the disc to land.");
+            return;
+        }
+        if (round.play().spectating().replaying()) {
+            player.sendMessage(ChatColor.RED + "Wait for the instant replay to finish.");
+            return;
+        }
+        RoundPresentation.skip(player);
+        if (round.isOver()) return;
+        var lie = round.play().lie(round.play().team(player.getUniqueId()));
+        if (lie != null) player.teleport(lie);
+    }
+
+    private static List<String> librarySuggestions(CommandSender sender, String[] args) {
+        if (args.length == 2) return CourseLibraryCommand.ACTIONS;
+        if (args.length == 3 && args[1].equalsIgnoreCase("ghost")) return GHOST_ACTIONS;
+        return List.of();
+    }
+
+    private static List<String> featuredSuggestions(CommandSender sender, String[] args) {
+        if (args.length == 2) {
+            var actions = new ArrayList<String>();
+            if (sender instanceof Player) actions.addAll(List.of("challenge", "holes", "hole-play", "hole-records",
+                    "hole-ghost", "preview", "save", "play", "board", "records", "play-record"));
+            if (FEATURED_MANAGER.test(sender)) actions.addAll(List.of("pin", "unpin"));
+            return actions;
+        }
+        if (!(sender instanceof Player)) return List.of();
+        if (args.length == 3 && args[1].equalsIgnoreCase("hole-ghost")) return GHOST_ACTIONS;
+        if (!args[1].equalsIgnoreCase("challenge")) return List.of();
+        if (args.length == 3) return List.of("play", "records", "archive", "ghost");
+        if (args.length == 4 && args[2].equalsIgnoreCase("ghost")) return GHOST_ACTIONS;
+        return List.of();
+    }
+
+    private static List<String> friendSuggestions(CommandSender sender, String[] args) {
+        if (args.length == 2) return List.of("record", "preview", "play", "ghost");
+        if (args.length == 3 && args[1].equalsIgnoreCase("ghost")) return GHOST_ACTIONS;
+        return List.of();
+    }
+
+    private static List<String> tourSuggestions(CommandSender sender, String[] args) {
+        if (args.length != 2) return List.of();
+        var actions = new ArrayList<String>();
+        if (sender instanceof Player) actions.addAll(List.of("play", "board", "claim"));
+        if (FEATURED_MANAGER.test(sender)) actions.add("schedule");
+        return actions;
+    }
+
+    private static List<String> practiceSuggestions(CommandSender sender, String[] args) {
+        if (args.length == 2) return List.of("tee", "repeat", "compare", "ladder", "targets", "leave");
+        if (args.length == 3 && args[1].equalsIgnoreCase("tee")) {
+            return Arrays.stream(PracticeTee.values()).filter(NDGManager.getInstance().getClubhouse()::available)
+                    .map(PracticeTee::id).toList();
+        }
+        return List.of();
+    }
+
+    private static final List<String> SHOP_ACTIONS = List.of("buy", "pack", "equip");
+    private static final List<String> DECAL_ACTIONS = List.of("buy", "equip", "preview");
+
+    private static List<String> shopSuggestions(CommandSender sender, String[] args) {
+        if (args.length == 2) return SHOP_ACTIONS;
+        if (args.length == 3 && SHOP_ACTIONS.contains(args[1].toLowerCase(Locale.ROOT))) {
+            return NDGManager.getInstance().getDiscCatalog().models().stream().map(DiscModel::id).toList();
+        }
+        return List.of();
+    }
+
+    private static List<String> decalSuggestions(CommandSender sender, String[] args) {
+        if (args.length == 2) return DECAL_ACTIONS;
+        if (args.length == 3 && DECAL_ACTIONS.contains(args[1].toLowerCase(Locale.ROOT))) {
+            return Arrays.stream(ScoreDecal.values()).map(ScoreDecal::id).toList();
+        }
+        return List.of();
+    }
+
+    private static List<String> queueSuggestions(CommandSender sender, String[] args) {
+        if (args.length == 2) return queueFormats();
+        RoundFormat format = RoundFormat.parse(args[1]);
+        if (format == null || !format.canQueueDirectly()) return List.of();
+        if (args.length == 3) return List.of("new");
+        if (!"new".equalsIgnoreCase(args[2])) return List.of();
+        if (args.length == 4) {
+            var choices = new ArrayList<>(List.of("public", "private"));
+            if (format != RoundFormat.DAILY) NDGManager.getInstance().getRoundQueueManager().availableTerrains()
+                    .stream().map(CourseTerrain::id).forEach(choices::add);
+            return choices;
+        }
+        if (format == RoundFormat.DAILY) return List.of();
+        int terrainIndex = isVisibility(args[3]) ? 4 : 3;
+        var queue = NDGManager.getInstance().getRoundQueueManager();
+        if (args.length == terrainIndex + 1) return queue.availableTerrains().stream().map(CourseTerrain::id).toList();
+        CourseTerrain terrain = CourseTerrain.parse(args[terrainIndex]);
+        if (args.length == terrainIndex + 2 && terrain != null) {
+            return queue.lobbyProfiles(terrain).stream().map(CourseGenerationProfile::id).filter(Objects::nonNull).toList();
+        }
+        return List.of();
+    }
+
+    private static boolean isVisibility(String value) {
+        return "public".equalsIgnoreCase(value) || "private".equalsIgnoreCase(value);
+    }
+
+    private List<String> lieSuggestions(CommandSender sender, String[] args) {
+        if (args.length == 2 && sender instanceof Player player
                 && findActiveRound(player.getUniqueId()) instanceof BestShotRound best
-                && best.play().choosingLie() != null && best.play().choosingLie().contains(player.getUniqueId()))
-            return matching(args[1], List.of("1", "2"));
-
-        if (args.length == 2 && args[0].equalsIgnoreCase("party")) {
-            return this.matching(args[1], List.of("invite", "accept", "decline", "leave", "status"));
+                && best.play().choosingLie() != null && best.play().choosingLie().contains(player.getUniqueId())) {
+            return List.of("1", "2");
         }
+        return List.of();
+    }
 
-        if (args.length == 3 && args[0].equalsIgnoreCase("party") && args[1].equalsIgnoreCase("invite")) {
-            return Bukkit.getOnlinePlayers()
-                    .stream()
-                    .map(Player::getName)
-                    .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(args[2].toLowerCase(Locale.ROOT)))
-                    .toList();
+    private static List<String> partySuggestions(CommandSender sender, String[] args) {
+        if (args.length == 2) return List.of("invite", "accept", "decline", "leave", "status");
+        if (args.length == 3 && args[1].equalsIgnoreCase("invite") && sender instanceof Player inviter) {
+            return Bukkit.getOnlinePlayers().stream().filter(player -> !player.equals(inviter) && inviter.canSee(player))
+                    .map(Player::getName).toList();
         }
-
         return List.of();
     }
 
@@ -274,7 +497,7 @@ public class DiscGolfCommand extends AbstractCommand {
             return;
         }
         boolean buy = args[1].equalsIgnoreCase("buy");
-        if (args.length != 3 || (!buy && !args[1].equalsIgnoreCase("pack") && !args[1].equalsIgnoreCase("equip"))) {
+        if (args.length != 3 || !SHOP_ACTIONS.contains(args[1].toLowerCase(Locale.ROOT))) {
             player.sendMessage(ChatColor.YELLOW + "Use /ndg shop or /ndg shop <buy|pack> <disc>.");
             return;
         }
@@ -291,7 +514,7 @@ public class DiscGolfCommand extends AbstractCommand {
             DecalShop.open(player);
             return;
         }
-        if (args.length != 3 || !List.of("buy", "equip", "preview").contains(args[1].toLowerCase(Locale.ROOT))) {
+        if (args.length != 3 || !DECAL_ACTIONS.contains(args[1].toLowerCase(Locale.ROOT))) {
             player.sendMessage(ChatColor.YELLOW + "Use /ndg decals or /ndg decals <buy|equip|preview> <decal>.");
             return;
         }
@@ -329,12 +552,15 @@ public class DiscGolfCommand extends AbstractCommand {
         }
         String roundFormat = selected.id();
         String lobby = args.length >= 3 ? args[2] : null;
-        CourseTerrain terrain = args.length >= 4 ? CourseTerrain.parse(args[3]) : null;
-        if (args.length > 5 || args.length >= 4 && (!"new".equalsIgnoreCase(lobby) || terrain == null)) {
+        boolean hasVisibility = args.length >= 4 && "new".equalsIgnoreCase(lobby) && isVisibility(args[3]);
+        int terrainIndex = hasVisibility ? 4 : 3;
+        boolean privateLobby = hasVisibility && args[3].equalsIgnoreCase("private");
+        CourseTerrain terrain = args.length > terrainIndex ? CourseTerrain.parse(args[terrainIndex]) : null;
+        if (args.length > terrainIndex + 2 || args.length > terrainIndex && (!"new".equalsIgnoreCase(lobby) || terrain == null)) {
             player.sendMessage(ChatColor.RED + RoundQueueManager.QueueResult.TERRAIN_UNAVAILABLE.message());
             return;
         }
-        String preset = args.length == 5 ? args[4] : null;
+        String preset = args.length == terrainIndex + 2 ? args[terrainIndex + 1] : null;
 
         GameRound activeRound = this.findActiveRound(player.getUniqueId());
         if (activeRound != null) {
@@ -362,11 +588,11 @@ public class DiscGolfCommand extends AbstractCommand {
                 return;
             }
 
-            this.queueParty(player, party, roundFormat, lobby, terrain, preset);
+            this.queueParty(player, party, roundFormat, lobby, terrain, preset, privateLobby);
             return;
         }
         if (lobby != null) {
-            this.queueParty(player, null, roundFormat, lobby, terrain, preset);
+            this.queueParty(player, null, roundFormat, lobby, terrain, preset, privateLobby);
             return;
         }
 
@@ -499,7 +725,7 @@ public class DiscGolfCommand extends AbstractCommand {
             if (activeRound instanceof normalmanv2.normalDiscGolf.impl.round.RoundImpl round)
                 player.sendMessage(ChatColor.AQUA + round.play().courseEvents().current().status());
             if (activeRound.getCourse() instanceof normalmanv2.normalDiscGolf.impl.course.CourseImpl course) {
-                if (activeRound instanceof normalmanv2.normalDiscGolf.impl.round.FeaturedChallengeRound featured)
+                if (activeRound instanceof FeaturedChallengeRound featured)
                     player.sendMessage(ChatColor.GOLD + featured.definition().description());
                 player.sendMessage(ChatColor.AQUA + (activeRound instanceof DailyRound daily ? daily.definition().description() : course.generationInfo()));
                 player.sendMessage(ChatColor.GRAY + "Layout: " + course.holeName(activeRound.getCurrentHole()));
@@ -562,9 +788,11 @@ public class DiscGolfCommand extends AbstractCommand {
             player.sendMessage(ChatColor.GRAY + (left ? "Practice ended." : "Choose a trial disc with /ndg practice."));
         } else if (args.length == 2 && args[1].equalsIgnoreCase("repeat")) clubhouse.repeat(player);
         else if (args.length == 2 && args[1].equalsIgnoreCase("compare")) clubhouse.compare(player);
+        else if (args.length == 2 && args[1].equalsIgnoreCase("ladder")) clubhouse.openPuttingLadder(player);
+        else if (args.length == 2 && args[1].equalsIgnoreCase("targets")) clubhouse.openRangeTargets(player);
         else if (args.length == 3 && args[1].equalsIgnoreCase("tee") && PracticeTee.parse(args[2]) != null)
             clubhouse.takeTee(player, PracticeTee.parse(args[2]));
-        else player.sendMessage(ChatColor.YELLOW + "Use /ndg practice [tee <4|8|12|drive|gap>|repeat|compare|leave].");
+        else player.sendMessage(ChatColor.YELLOW + "Use /ndg practice [tee <4|8|12|drive|gap>|repeat|compare|ladder|leave].");
     }
 
     private static boolean textView(String[] args) {
@@ -863,16 +1091,22 @@ public class DiscGolfCommand extends AbstractCommand {
         player.sendMessage(ChatColor.GRAY + "/ndg party status - Show your party.");
     }
 
-    private void queueParty(Player player, Team party, String roundFormat, String lobby, CourseTerrain terrain, String preset) {
+    private void queueParty(Player player, Team party, String roundFormat, String lobby, CourseTerrain terrain, String preset,
+                            boolean privateLobby) {
         RoundQueueManager.QueueResult result = NDGManager.getInstance()
                 .getRoundQueueManager()
                 .addPartyToQueue(party == null ? List.of(player.getUniqueId()) : party.getTeamMembers(), roundFormat, lobby,
-                        terrain, preset);
+                        terrain, preset, privateLobby);
 
         if (result == RoundQueueManager.QueueResult.SUCCESS) {
             String message = " been queued for " + this.displayFormat(roundFormat) + ".";
             if (party == null) player.sendMessage(ChatColor.GREEN + "You have" + message);
             else this.sendPartyMessage(party, ChatColor.GREEN + "Your party has" + message);
+            if (privateLobby) {
+                String privacy = ChatColor.AQUA + "Private lobby • Party only • Shorter countdown once the course is ready.";
+                if (party == null) player.sendMessage(privacy);
+                else this.sendPartyMessage(party, privacy);
+            }
             return;
         }
 
@@ -993,43 +1227,6 @@ public class DiscGolfCommand extends AbstractCommand {
         for (var result : match.score().holes()) player.sendMessage(ChatColor.GRAY + match.describe(result));
     }
 
-    private void sendHelp(CommandSender sender) {
-        sender.sendMessage(ChatColor.GREEN + "NormalDiscGolf commands");
-        sender.sendMessage(ChatColor.GRAY + "/ndg queue <" + queueFormats("|") + "> - Join the round queue.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg lie <1|2> - Choose a lie in Best Shot Doubles.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg leave - Leave the queue.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg menu - Open the round picker.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg guide - Open the controls and replay the putting lesson.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg status - Show your queue or round status.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg score - Show your scorecard.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg summary - Show your most recent completed round.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg career - Show your division, rating, and skills.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg shop - Browse rotating stock and buy discs.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg bag - Pack owned discs or select one during a round.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg shot - Choose a throw stance, set angle, timing and preview, or check wind.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg camera <on|off> - Follow the disc from behind during throws.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg replay <on|off> - Watch automatic ace and long putt replays.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg clubhouse [visit] - Open the clubhouse menu or visit near spawn.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg library [code <code>] - Browse your saved courses or preview a shared layout.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg featured - Browse the clubhouse's featured layouts.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg featured challenge - Play the weekly layout and view standings.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg practice [tee <4|8|12|drive|gap>|repeat|compare|leave] - Try discs between rounds.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg course - Build, list, or play saved custom courses.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg daily - See today's leaderboard or use /ndg daily play.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg daily ghost [on|off|compare] - View your Daily best during a round.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg tournament - See the weekly schedule, sign up, or open standings.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg season - See ranked ratings, placement prizes, and season history.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg pack [retry] - Check or retry the disc models.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg decals - Preview, unlock, and equip score decals.");
-        if (sender.hasPermission(ProfileAdminCommand.PERMISSION)) {
-            ProfileAdminCommand.help(sender);
-        }
-        sender.sendMessage(ChatColor.GRAY + "/ndg party <invite|accept|decline|leave|status> - Manage your party.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg cancel - Cancel your solo round.");
-        sender.sendMessage(ChatColor.GRAY + "/ndg skip | lie | concede | quit - Exit the camera or preview, return to lie, concede, or forfeit.");
-        sender.sendMessage(ChatColor.GRAY + "/throwdisc <putter|midrange|driver> <backhand|forehand> - Throw on your turn.");
-    }
-
     private String displayFormat(String format) {
         return RoundFormat.parse(format).label();
     }
@@ -1055,18 +1252,7 @@ public class DiscGolfCommand extends AbstractCommand {
                 .collect(Collectors.joining(" "));
     }
 
-    private String queueFormats(String separator) {
-        return String.join(separator, Arrays.stream(RoundFormat.values()).filter(RoundFormat::canQueueDirectly).map(RoundFormat::id).toList());
-    }
-
-    private List<String> matching(String prefix, List<String> options) {
-        List<String> matches = new ArrayList<>();
-        String normalizedPrefix = prefix.toLowerCase(Locale.ROOT);
-        for (String option : options) {
-            if (option.toLowerCase(Locale.ROOT).startsWith(normalizedPrefix)) {
-                matches.add(option);
-            }
-        }
-        return matches;
+    private static List<String> queueFormats() {
+        return Arrays.stream(RoundFormat.values()).filter(RoundFormat::canQueueDirectly).map(RoundFormat::id).toList();
     }
 }

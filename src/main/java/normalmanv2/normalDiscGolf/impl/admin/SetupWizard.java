@@ -7,19 +7,21 @@ import normalmanv2.normalDiscGolf.impl.manager.round.queue.RoundQueueManager.Que
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 
 import java.io.IOException;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
 public final class SetupWizard {
     public enum SaveResult { ACTIVE, REVIEW_PENDING, RESTART_REQUIRED, BUSY, INVALID }
 
-    public record Choices(String profile, int holes, String terrain) {
-        public Choices withHoles(int value) { return new Choices(profile, value, terrain); }
-        public Choices withTerrain(String value) { return new Choices(profile, holes, value); }
+    public record Choices(String profile, int holes, String terrain, boolean missingProfile) {
+        public Choices withHoles(int value) { return new Choices(profile, value, terrain, missingProfile); }
+        public Choices withTerrain(String value) { return new Choices(profile, holes, value, missingProfile); }
     }
 
     private final NormalDiscGolfPlugin plugin;
@@ -33,21 +35,23 @@ public final class SetupWizard {
         this.settings = settings;
     }
 
-    public Choices choices(YamlConfiguration saved) {
+    public Choices choices(ConfigurationSection saved) {
         String profile = saved.getString("course.profile", "").strip();
         var active = CourseGenerationProfile.activeSection(saved);
-        if (!profile.isEmpty() && active == null)
-            throw new IllegalArgumentException("The default profile is missing. Correct course.profile in Server Settings.");
         String baseTerrain = saved.getString("course.terrain", "random");
         String terrain = active == null ? baseTerrain : active.getString("terrain", baseTerrain);
-        return new Choices(profile, CourseGenerationProfile.serverDefault(saved).holes(), terrain.strip().toLowerCase(Locale.ROOT));
+        return new Choices(profile, CourseGenerationProfile.serverDefault(saved).holes(), terrain.strip().toLowerCase(Locale.ROOT),
+                !profile.isEmpty() && active == null);
     }
 
     public SaveResult save(Choices choices) throws IOException {
         var saved = settings.read();
         ensureProfile(saved, choices);
         String root = root(choices);
-        var edits = Map.of(root + "holes", Integer.toString(choices.holes()), root + "terrain", choices.terrain());
+        var edits = new LinkedHashMap<String, String>();
+        edits.put(root + "holes", Integer.toString(choices.holes()));
+        edits.put(root + "terrain", choices.terrain());
+        if (choices.missingProfile()) edits.put("course.profile", "");
         settings.stage(edits);
         var candidate = settings.read();
         var pending = settings.pending(candidate);
@@ -114,11 +118,12 @@ public final class SetupWizard {
     }
 
     private void ensureProfile(YamlConfiguration saved, Choices choices) {
-        if (!choices(saved).profile().equals(choices.profile()))
+        var current = choices(saved);
+        if (!current.profile().equals(choices.profile()) || current.missingProfile() != choices.missingProfile())
             throw new IllegalArgumentException("The active generation profile changed. Reopen the wizard and choose the defaults again.");
     }
 
     private static String root(Choices choices) {
-        return choices.profile().isEmpty() ? "course." : "course.profiles." + choices.profile() + ".";
+        return choices.profile().isEmpty() || choices.missingProfile() ? "course." : "course.profiles." + choices.profile() + ".";
     }
 }

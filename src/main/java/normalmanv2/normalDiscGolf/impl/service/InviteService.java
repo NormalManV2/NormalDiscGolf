@@ -26,10 +26,6 @@ public class InviteService {
                 ConcurrentHashMap.newKeySet()).add(invite);
     }
 
-    public boolean acceptInvite(UUID invitee) {
-        return this.consumeInvite(invitee).isPresent();
-    }
-
     public Optional<Invite> consumeInvite(UUID invitee) {
         Set<Invite> inviteSet = this.invites.get(invitee);
         if (inviteSet == null) {
@@ -39,9 +35,7 @@ public class InviteService {
         inviteSet.removeIf(Invite::isExpired);
         Optional<Invite> inviteOpt = inviteSet.stream().findFirst();
         if (inviteOpt.isEmpty()) {
-            if (inviteSet.isEmpty()) {
-                this.invites.remove(invitee);
-            }
+            this.invites.remove(invitee);
             return Optional.empty();
         }
 
@@ -55,20 +49,4 @@ public class InviteService {
     public boolean rejectInvite(UUID invitee) {
         return this.invites.remove(invitee) != null;
     }
-
-    public boolean hasInvite(UUID invitee) {
-        Set<Invite> inviteSet = this.invites.get(invitee);
-        return inviteSet != null && inviteSet.stream().anyMatch(invite -> !invite.isExpired());
-    }
-
-    public void removeExpiredInvites() {
-        for (Set<Invite> inviteSet : this.invites.values()) {
-            inviteSet.removeIf(Invite::isExpired);
-        }
-    }
-
-    public void clearInvitesMap(){
-        this.invites.clear();
-    }
-
 }

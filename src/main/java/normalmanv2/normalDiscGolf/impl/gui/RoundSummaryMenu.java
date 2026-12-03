@@ -2,6 +2,8 @@ package normalmanv2.normalDiscGolf.impl.gui;
 
 import normalmanv2.normalDiscGolf.NormalDiscGolfPlugin;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
+import normalmanv2.normalDiscGolf.impl.gui.round.RoundPickerGUI;
+import normalmanv2.normalDiscGolf.impl.manager.round.queue.RoundQueueManager.QueueResult;
 import normalmanv2.normalDiscGolf.impl.player.score.RoundSummary;
 import normalmanv2.normalDiscGolf.impl.resourcepack.MenuSkin;
 import org.bukkit.ChatColor;
@@ -18,10 +20,12 @@ public final class RoundSummaryMenu extends InventoryGUI {
             Material.MOSS_BLOCK, Material.TARGET, Material.REDSTONE};
     private final RoundSummary summary;
     private boolean courseSaved;
+    private boolean privateRematch;
 
     private RoundSummaryMenu(RoundSummary summary) {
         super(MenuSkin.SUMMARY);
         this.summary = summary;
+        this.privateRematch = summary.rematch() != null && summary.rematch().privateLobby();
     }
 
     public static void open(Player player, RoundSummary summary) {
@@ -41,7 +45,8 @@ public final class RoundSummaryMenu extends InventoryGUI {
         getInventory().setItem(31, ShopItems.icon(Material.PAPER, ChatColor.AQUA + "Show in Chat"));
         var featured = summary.featuredResult();
         if (featured == null) {
-            getInventory().setItem(35, ShopItems.icon(Material.EMERALD, ChatColor.GREEN + "Play Another Round"));
+            getInventory().setItem(35, ShopItems.icon(Material.EMERALD, ChatColor.GREEN
+                    + (summary.rematch() == null ? "Play Another Round" : "Change Mode or Preset")));
         } else {
             getInventory().setItem(21, ShopItems.icon(Material.GOLD_INGOT, ChatColor.GOLD + "Weekly Placement",
                     ChatColor.GRAY + "Week of " + featured.week() + " UTC", ChatColor.WHITE + featured.weeklyResult()));
@@ -64,11 +69,31 @@ public final class RoundSummaryMenu extends InventoryGUI {
             }
             renderSaveButton();
         }
+        if (summary.rematch() != null) renderRematch();
+        applyTextures();
     }
 
     @Override public void onClick(InventoryClickEvent event) {
         if (!event.isLeftClick() || !(event.getWhoClicked() instanceof Player player)) return;
         switch (event.getRawSlot()) {
+            case 20, 24 -> {
+                if (summary.rematch() == null) return;
+                boolean replay = event.getRawSlot() == 20;
+                ShopItems.navigate(player, getInventory(), () -> {
+                    var queue = NDGManager.getInstance().getRoundQueueManager();
+                    var result = queue.rematch(player, summary, replay, privateRematch);
+                    if (result == QueueResult.SUCCESS) {
+                        player.closeInventory();
+                        if (privateRematch) PrivateLobbyMenu.open(player);
+                    } else player.sendMessage(ChatColor.RED + result.message());
+                });
+            }
+            case 22 -> {
+                if (summary.rematch() == null) return;
+                privateRematch = !privateRematch;
+                renderRematch();
+                applyTextures();
+            }
             case 27 -> ShopItems.navigate(player, getInventory(), player::closeInventory);
             case 29 -> {
                 if (summary.featuredResult() != null) ShopItems.navigate(player, getInventory(), () -> player.performCommand(
@@ -83,12 +108,27 @@ public final class RoundSummaryMenu extends InventoryGUI {
                 if (summary.generatedCourse() != null) ShopItems.navigate(player, getInventory(), () -> saveCourse(player));
             }
             case 35 -> ShopItems.navigate(player, getInventory(), () -> {
-                if (summary.featuredResult() == null) player.performCommand("ndg menu");
+                if (summary.rematch() != null) NDGManager.getInstance().getGuiManager()
+                        .openGUI(new RoundPickerGUI(privateRematch), player);
+                else if (summary.featuredResult() == null) player.performCommand("ndg menu");
                 else if (isCurrentChallengeWeek()) player.performCommand("ndg featured challenge play " + summary.featuredResult().week());
                 else player.performCommand("ndg featured challenge");
             });
             default -> { }
         }
+    }
+
+    private void renderRematch() {
+        var recipe = summary.generatedCourse();
+        String preset = recipe.preset() == null ? "Server Default" : recipe.preset();
+        String detail = ChatColor.GRAY + summary.rematch().format().label() + " • " + recipe.label() + " • " + preset;
+        getInventory().setItem(20, ShopItems.icon(Material.MAP, ChatColor.AQUA + "Replay This Layout",
+                detail, ChatColor.GRAY + "Seed " + recipe.seed()));
+        getInventory().setItem(22, ShopItems.icon(privateRematch ? Material.IRON_DOOR : Material.OAK_DOOR,
+                (privateRematch ? ChatColor.AQUA + "Rematch: Private" : ChatColor.GREEN + "Rematch: Public"),
+                ChatColor.GRAY + "Click to change visibility"));
+        getInventory().setItem(24, ShopItems.icon(Material.COMPASS, ChatColor.AQUA + "Roll a New Course",
+                detail, ChatColor.GRAY + "Generate a new seed with the same course settings"));
     }
 
     private boolean isCurrentChallengeWeek() {

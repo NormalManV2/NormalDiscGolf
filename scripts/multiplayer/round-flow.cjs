@@ -126,11 +126,12 @@ function connect(name) {
   bot.once('spawn',()=>{state.ready=true})
   bot.on('messagestr',(message,position)=>{
     if(position==='game_info') {
-      state.active=message.startsWith('Your turn') || message.startsWith('Clear the gold gate')
       if (flyoverHazard && bot.game.gameMode==='spectator' && message.includes(flyoverHazard)) state.hazardHint = message
       return
     }
     state.messages.push(message)
+    const turn = message.match(/^([\w]+)'s turn(?: •.*)?$/)
+    if (turn) state.active = turn[1] === name
     if (bestShot) {
       if (message.startsWith('Choose a Best Shot lie')) state.choosing = true
       if (message.includes(' selected lie ') || message.startsWith('Choice timed out.')) state.choosing = false

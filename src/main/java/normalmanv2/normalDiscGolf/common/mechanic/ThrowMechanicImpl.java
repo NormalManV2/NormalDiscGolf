@@ -1,5 +1,7 @@
 package normalmanv2.normalDiscGolf.common.mechanic;
 
+import net.md_5.bungee.api.ChatMessageType;
+import net.md_5.bungee.api.chat.TextComponent;
 import normalmanv2.normalDiscGolf.impl.util.Bounds;
 import com.google.common.util.concurrent.AtomicDouble;
 import normalmanv2.normalDiscGolf.NormalDiscGolfPlugin;
@@ -10,10 +12,14 @@ import normalmanv2.normalDiscGolf.api.disc.DiscType;
 import normalmanv2.normalDiscGolf.impl.NDGManager;
 import normalmanv2.normalDiscGolf.impl.disc.DiscFlightEngine;
 import normalmanv2.normalDiscGolf.impl.disc.ArcadeDisc;
+import normalmanv2.normalDiscGolf.impl.disc.FlightPreview;
 import normalmanv2.normalDiscGolf.impl.disc.HoleWind;
 import normalmanv2.normalDiscGolf.impl.disc.ShotSetup;
 import normalmanv2.normalDiscGolf.impl.disc.ThrowFeedback.Release;
 import normalmanv2.normalDiscGolf.impl.player.PlayerSkills;
+import normalmanv2.normalDiscGolf.impl.resourcepack.MenuSkin;
+import normalmanv2.normalDiscGolf.impl.resourcepack.RoundHudSkin;
+import normalmanv2.normalDiscGolf.impl.resourcepack.ShotMeterSkin;
 import normalmanv2.normalDiscGolf.impl.round.RoundImpl;
 import normalmanv2.normalDiscGolf.impl.event.ThrowMechanicEvent;
 import normalmanv2.normalDiscGolf.impl.manager.task.TaskManager;
@@ -35,6 +41,7 @@ public class ThrowMechanicImpl implements ThrowMechanic {
     private final UUID playerId;
     private BossBar bossBar;
     private final Plugin plugin;
+    private final FlightPreview preview;
     private final AtomicDouble power = new AtomicDouble(.15);
     private final DiscImpl disc;
     private final ArcadeDisc arcadeDisc;
@@ -72,6 +79,7 @@ public class ThrowMechanicImpl implements ThrowMechanic {
                               ArcadeDisc arcadeDisc, boolean practiceThrow, boolean puttingTee) {
         this.playerId = playerId;
         this.plugin = plugin;
+        this.preview = new FlightPreview(plugin);
         this.disc = disc;
         this.arcadeDisc = arcadeDisc;
         this.round = round;
@@ -165,14 +173,18 @@ public class ThrowMechanicImpl implements ThrowMechanic {
         }
         timing = true;
         updateTimingBar(player);
+        showAimHint(player);
         return false;
     }
 
     private void updateTimingBar(Player player) {
         bossBar.setProgress(marker);
-        bossBar.setColor(skills.timingError(marker, stance, practice.pressure()) == 0
-                ? BarColor.GREEN : BarColor.YELLOW);
-        updateBarTitle("Release Timing: " + Math.round(marker * 100) + "%  |  Click in the green", player);
+        bossBar.setColor(cleanRelease(marker) ? BarColor.GREEN : BarColor.YELLOW);
+        updateBarTitle(player);
+    }
+
+    private boolean cleanRelease(double position) {
+        return skills.timingError(position, stance, practice.pressure()) == 0;
     }
 
     public void dispose() {
@@ -183,6 +195,7 @@ public class ThrowMechanicImpl implements ThrowMechanic {
         this.disposed = true;
         TaskManager.unregisterTask(this.task);
         this.task = null;
+        preview.clear();
 
         if (this.bossBar != null) {
             this.bossBar.removeAll();
@@ -198,7 +211,7 @@ public class ThrowMechanicImpl implements ThrowMechanic {
         boolean putting = isPutting();
 
         if (putting) power.set(.10);
-        this.bossBar = Bukkit.createBossBar(withWind(powerTitle(), player), BarColor.BLUE, BarStyle.SEGMENTED_10);
+        this.bossBar = Bukkit.createBossBar(meterTitle(player), BarColor.BLUE, BarStyle.SEGMENTED_10);
         this.bossBar.setProgress(this.power.get());
         this.bossBar.setVisible(true);
         this.bossBar.addPlayer(player);
@@ -228,10 +241,10 @@ public class ThrowMechanicImpl implements ThrowMechanic {
                 power.set(newPower);
                 bossBar.setProgress(newPower);
             }
-            if (!timing) updateBarTitle(powerTitle(), player);
+            if (!timing) updateBarTitle(player);
             if (setup.preview() && elapsed % 6 == 0) {
-                if (practiceThrow) NDGManager.getInstance().getClubhouse().preview(player, this);
-                else if (round instanceof RoundImpl liveRound) DiscFlightEngine.preview(player, skills, this, liveRound);
+                if (practiceThrow) NDGManager.getInstance().getClubhouse().preview(player, this, preview);
+                else if (round instanceof RoundImpl liveRound) DiscFlightEngine.preview(player, this, liveRound, preview);
             }
             elapsed += 2;
         }, 0, 2);
@@ -263,21 +276,42 @@ public class ThrowMechanicImpl implements ThrowMechanic {
         Bukkit.getPluginManager().callEvent(event);
         if (event.isCancelled()) {
             this.dispose();
+        } else {
+            showAimHint(player);
         }
     }
 
-    private String powerTitle() {
-        return stance.label() + " Power: " + Math.round(power.get() * 100) + "%";
+    public String aimHint(boolean textured) {
+        String technique = throwTechnique.equals("forehand") ? "Forehand" : "Backhand";
+        String instruction = timing ? "Click in the green" : setup.timing() ? "Click to lock power" : "Click to throw";
+        String route = round instanceof RoundImpl live && live.play().mandatoryPending(live.play().currentTeam())
+                ? "  §6Clear the gold gate" : "";
+        return RoundHudSkin.DISC.label("§f" + disc.getName(), textured) + "  §7" + technique + "  §a" + instruction + route;
     }
 
-    private String withWind(String title, Player player) {
+    private void showAimHint(Player player) {
+        if (!practiceThrow) player.spigot().sendMessage(ChatMessageType.ACTION_BAR, new TextComponent(aimHint(MenuSkin.available(player))));
+    }
+
+    private String meterTitle(Player player) {
+        boolean textured = MenuSkin.available(player);
         HoleWind wind = round instanceof RoundImpl live ? live.play().wind() : HoleWind.CALM;
-        return title + "  |  Wind: " + wind.relativeDirection(player.getLocation().getYaw());
+        float yaw = player.getLocation().getYaw();
+        String direction = "Wind: " + (textured ? wind.hudDirection(yaw) : wind.relativeDirection(yaw));
+        String angle = releaseAngle().label();
+        String title = timing ? "Release Timing: " + Math.round(marker * 100) + "%"
+                : stance.label() + " Power: " + Math.round(power.get() * 100) + "%";
+        if (!textured) {
+            return title + (timing ? "  |  Click in the green" : "") + "  |  " + angle + "  |  " + direction;
+        }
+        String track = timing ? ShotMeterSkin.timing(marker, this::cleanRelease) : ShotMeterSkin.power(power.get());
+        return (timing && cleanRelease(marker) ? "§a" : "§f") + title + "  " + track + "  "
+                + RoundHudSkin.ANGLE.label("§e" + angle) + "  " + RoundHudSkin.WIND.label("§b" + direction);
     }
 
-    private void updateBarTitle(String title, Player player) {
-        String withWind = withWind(title, player);
-        if (!withWind.equals(bossBar.getTitle())) bossBar.setTitle(withWind);
+    private void updateBarTitle(Player player) {
+        String title = meterTitle(player);
+        if (!title.equals(bossBar.getTitle())) bossBar.setTitle(title);
     }
 
     public BossBar getBossBar() {
