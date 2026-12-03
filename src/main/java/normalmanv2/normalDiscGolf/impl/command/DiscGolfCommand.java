@@ -735,8 +735,9 @@ public class DiscGolfCommand implements PluginCommandHandler {
             return;
         }
 
+        var queue = NDGManager.getInstance().getRoundQueueManager();
         GameRound preparingRound = this.findPreparingRound(player.getUniqueId());
-        if (preparingRound != null) {
+        if (preparingRound != null && !queue.isRoundQueued(preparingRound)) {
             player.sendMessage(ChatColor.YELLOW + "Your round is preparing.");
             if (preparingRound.getCourse() instanceof normalmanv2.normalDiscGolf.impl.course.CourseImpl course)
                 player.sendMessage(ChatColor.AQUA + course.generationInfo());
@@ -746,7 +747,6 @@ public class DiscGolfCommand implements PluginCommandHandler {
             return;
         }
 
-        var queue = NDGManager.getInstance().getRoundQueueManager();
         var custom = queue.getQueuedCustomCourse(player.getUniqueId());
         if (custom.isPresent()) {
             player.sendMessage(ChatColor.YELLOW + "You are queued for custom course " + custom.get().name() + ".");

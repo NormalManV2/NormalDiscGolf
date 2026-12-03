@@ -68,8 +68,9 @@ async function saveAndRecover() {
   writeFileSync(block, '')
   try {
     await until(() => /Off-server upload failed for ndg-auto-/.test(log()), 'a scheduled upload fails safely', 20000)
-    assert.ok(autos().length >= 2 && autos().includes(first), 'failed uploads skip retention')
-    await pause(400)
+    await until(() => autos().length === 1 && autos()[0] !== first, 'retention keeps the new local ZIP during an outage')
+    assert.ok(existsSync(join(remote, first + '.sha256')), 'the verified remote copy is still available')
+    await command(admin, 'admin backup status', /Last scheduled off-server attempt .* Upload failed/)
     await setting('enabled', false)
     await command(admin, 'admin apply', /Saved settings are now active/)
   } finally {

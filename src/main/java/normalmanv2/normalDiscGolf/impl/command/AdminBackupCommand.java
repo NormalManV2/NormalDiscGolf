@@ -45,6 +45,10 @@ final class AdminBackupCommand {
             var offsite = schedule.offsite();
             sender.sendMessage(ChatColor.GRAY + "Off-server copies • " + (offsite == null ? "Invalid settings"
                     : offsite.enabled() ? "Configured" : "Disabled"));
+            if (schedule.lastSuccess() != null)
+                sender.sendMessage(ChatColor.GRAY + "Last local backup " + schedule.lastSuccess().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+            if (schedule.lastMirrorResult() != null)
+                sender.sendMessage(ChatColor.GRAY + "Last scheduled off-server attempt • " + schedule.lastMirrorResult());
             if (schedule.next() != null)
                 sender.sendMessage(ChatColor.GRAY + "Next backup due " + schedule.next().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
             if (schedule.running()) sender.sendMessage(ChatColor.GRAY + "A backup operation is in progress.");

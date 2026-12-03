@@ -163,6 +163,7 @@ public final class SettingsSchema {
             case "turn-timeout-seconds" -> range(value, 10, Integer.MAX_VALUE);
             case "reconnect-grace-seconds" -> range(value, 0, 300);
             case "private-queue-countdown-seconds" -> range(value, 0, Integer.MAX_VALUE);
+            case "queue-preparation.max-ready-courses", "queue-preparation.idle-seconds" -> range(value, 1, Integer.MAX_VALUE);
             case "best-shot-choice-seconds" -> range(value, 5, Integer.MAX_VALUE);
             case "max-strokes-per-hole" -> range(value, 3, Integer.MAX_VALUE);
             case "queue-countdown-seconds", "disc-shop.rotation-hours", "disc-shop.credits-per-basket" -> range(value, 0, Integer.MAX_VALUE);

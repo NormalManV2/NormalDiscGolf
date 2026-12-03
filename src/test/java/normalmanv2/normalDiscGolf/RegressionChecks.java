@@ -32,6 +32,7 @@ import normalmanv2.normalDiscGolf.impl.player.clubhouse.ClubhouseMedal;
 import normalmanv2.normalDiscGolf.impl.player.clubhouse.ClubhouseProgress;
 import normalmanv2.normalDiscGolf.impl.player.clubhouse.DailyChallenge;
 import normalmanv2.normalDiscGolf.impl.player.PlayerSkills;
+import normalmanv2.normalDiscGolf.impl.player.PlayerData;
 import normalmanv2.normalDiscGolf.impl.player.DiscBag;
 import normalmanv2.normalDiscGolf.impl.player.DecalLocker;
 import normalmanv2.normalDiscGolf.impl.cosmetic.ScoreDecal;
@@ -101,6 +102,7 @@ public final class RegressionChecks {
         checkMountainIslandNetherLayouts();
         checkClosestToPin();
         checkCareer();
+        checkProfileChanges();
         checkArcadeFlight();
         checkCourseEventSettings();
         checkRoundAnalytics();
@@ -487,6 +489,23 @@ public final class RegressionChecks {
                 new ArcadeFlight(ArcadeDisc.STICKY));
         check(!ordinary.advance().finished() && sticky.advance().finished() && sticky.arcadeEffect() == ArcadeDisc.STICKY,
                 "sticky stops at the exact contact that would have skipped with a normal disc");
+    }
+
+    private static void checkProfileChanges() {
+        var profile = new PlayerData();
+        check(profile.isDirty(), "a new profile needs its first save");
+        profile.markSaved();
+        check(!profile.isDirty(), "a saved profile stays clean");
+        profile.getSkills().practice(DiscType.DRIVER, "backhand", false, false);
+        check(profile.isDirty(), "skill XP makes the profile dirty");
+        profile.markSaved();
+        profile.getRating().recordRound(-2, 9, 50);
+        check(profile.isDirty(), "a rated round makes the profile dirty");
+        profile.markSaved();
+        profile.setDiscBag(profile.getDiscBag().earn(10));
+        check(profile.isDirty(), "credits make the profile dirty");
+        profile.markSaved();
+        check(!profile.isDirty(), "saving clears all tracked changes");
     }
 
     private static void checkCareer() {

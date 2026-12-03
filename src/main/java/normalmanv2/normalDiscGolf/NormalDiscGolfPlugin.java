@@ -80,6 +80,7 @@ public final class NormalDiscGolfPlugin extends JavaPlugin {
             getLogger().warning("Cannot check the settings file. " + failure.getMessage());
         }
         manager = NDGManager.getInstance();
+        manager.getRoundHandler().cleanupAbandonedWorlds();
         manager.initializeOnlinePlayers();
         backupTasks = new BackupTasks(this, manager.getPlayerDataManager());
         this.registerCommands();

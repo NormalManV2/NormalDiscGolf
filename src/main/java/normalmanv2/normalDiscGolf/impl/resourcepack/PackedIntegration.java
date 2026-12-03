@@ -14,11 +14,9 @@ import org.bukkit.event.player.PlayerResourcePackStatusEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import java.io.*;
 import java.net.*;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.*;
 import java.util.*;
-import java.util.zip.*;
 
 /** Exports the disc and menu assets used by local and hosted resource packs. */
 public final class PackedIntegration implements Listener, AutoCloseable {
@@ -149,22 +147,7 @@ public final class PackedIntegration implements Listener, AutoCloseable {
         }
     }
     public void savePack() throws IOException {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-            entry(zip, "pack.mcmeta", legacyModels != null
-                    ? "{\"pack\":{\"pack_format\":13,\"description\":\"Normal Disc Golf • Parkland\"}}"
-                    : """
-                    {"pack":{"pack_format":64,"supported_formats":[64,97],
-                    "min_format":[64,0],"max_format":[97,1],"description":"Normal Disc Golf • Parkland"}%s}
-                    """.formatted(nativeDiscShaders || nativeMenuShaders ? NativeDiscShaders.OVERLAY_METADATA : ""));
-            DiscPackModels.write(zip, catalog);
-            MenuTextures.write(zip);
-            if (legacyModels != null) legacyModels.write(zip);
-            if (nativeDiscShaders || nativeMenuShaders) NativeDiscShaders.writeShader(zip, plugin);
-            if (nativeDiscShaders) NativeDiscShaders.writeDiscs(zip, catalog);
-            if (nativeMenuShaders) MenuTextures.writeShaderIcons(zip);
-        }
-        byte[] data = bytes.toByteArray();
+        byte[] data = ResourcePackExport.build(catalog, legacyModels, nativeDiscShaders, nativeMenuShaders);
         byte[] hash;
         try {
             hash = MessageDigest.getInstance("SHA-1").digest(data);
@@ -175,16 +158,6 @@ public final class PackedIntegration implements Listener, AutoCloseable {
         Files.createDirectories(directory);
         Files.write(directory.resolve("NormalDiscGolfPack.zip"), data);
         archive = new PackArchive(data, hash, "\"" + HexFormat.of().formatHex(hash) + "\"");
-    }
-    static void entry(ZipOutputStream zip, String name, String content) throws IOException {
-        entry(zip, name, content.getBytes(StandardCharsets.UTF_8));
-    }
-    static void entry(ZipOutputStream zip, String name, byte[] content) throws IOException {
-        ZipEntry entry = new ZipEntry(name);
-        entry.setTime(0);
-        zip.putNextEntry(entry);
-        zip.write(content);
-        zip.closeEntry();
     }
     public byte[] getBytes() { return archive.bytes().clone(); }
     LegacyDiscModels legacyModels() { return legacyModels; }

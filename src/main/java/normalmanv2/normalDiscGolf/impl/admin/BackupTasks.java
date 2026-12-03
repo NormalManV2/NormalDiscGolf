@@ -20,6 +20,7 @@ public final class BackupTasks {
     private OffsiteBackups offsite;
     private Instant next;
     private Instant lastSuccess;
+    private String lastMirrorResult;
     private boolean running;
 
     public record Policy(boolean enabled, int intervalSeconds, int keep) {
@@ -51,6 +52,8 @@ public final class BackupTasks {
     public Policy policy() { return policy; }
     public OffsiteBackups offsite() { return offsite; }
     public Instant next() { return next; }
+    public Instant lastSuccess() { return lastSuccess; }
+    public String lastMirrorResult() { return lastMirrorResult; }
 
     public void configure() {
         try {
@@ -79,14 +82,16 @@ public final class BackupTasks {
             plugin.getLogger().info("Automatic backup created: " + created.filename());
             if (created.flaggedCourses() > 0) plugin.getLogger().warning("Automatic backup saved "
                     + created.flaggedCourses() + " course recipes for review. Use /ndg admin upgrade check.");
+            String mirrorResult = null;
             if (destination != null && destination.enabled()) {
                 try {
                     destination.upload(created.filename());
                     plugin.getLogger().info("Off-server backup verified: " + created.filename());
+                    mirrorResult = "Verified " + created.filename();
                 } catch (IOException failure) {
                     plugin.getLogger().warning("Off-server upload failed for " + created.filename()
-                            + ". The local ZIP was kept and retention skipped. " + failure.getMessage());
-                    return created;
+                            + ". The local ZIP was saved. " + failure.getMessage());
+                    mirrorResult = "Upload failed for " + created.filename() + ". Local ZIP saved.";
                 }
             }
             try {
@@ -95,11 +100,12 @@ public final class BackupTasks {
             } catch (IOException failure) {
                 plugin.getLogger().log(Level.WARNING, "Automatic backup retained. Could not finish retention cleanup.", failure);
             }
-            return created;
-        }, (created, failure) -> {
+            return mirrorResult;
+        }, (mirrorResult, failure) -> {
             Instant now = Instant.now();
             if (failure == null) {
                 lastSuccess = now;
+                lastMirrorResult = mirrorResult;
                 next = policy.enabled() ? now.plusSeconds(policy.intervalSeconds()) : null;
             } else {
                 plugin.getLogger().log(Level.WARNING, policy.enabled() ? "Automatic backup failed. NDG will retry."

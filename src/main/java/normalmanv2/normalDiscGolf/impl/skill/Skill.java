@@ -7,6 +7,7 @@ public class Skill {
 
     private double xp;
     private double xpToNext;
+    private boolean dirty;
 
     public Skill(int startingLevel, int maxLevel) {
         this.level = startingLevel;
@@ -35,6 +36,7 @@ public class Skill {
         this.level = Math.max(1, Math.min(level, this.maxLevel));
         this.xpToNext = this.computeXpNeeded(this.level);
         this.xp = this.level >= this.maxLevel || !Double.isFinite(xp) ? 0 : Math.max(0, Math.min(xp, this.xpToNext));
+        this.dirty = true;
     }
 
     protected void incrLevel() {
@@ -46,6 +48,7 @@ public class Skill {
         if (this.level >= this.maxLevel || !Double.isFinite(amount) || amount <= 0) return;
 
         this.xp += amount;
+        this.dirty = true;
         while (this.xp >= this.xpToNext && level < this.maxLevel) {
             this.xp -= this.xpToNext;
             this.incrLevel();
@@ -53,6 +56,9 @@ public class Skill {
         }
         if (this.level == this.maxLevel) this.xp = 0;
     }
+
+    public boolean isDirty() { return dirty; }
+    public void markSaved() { dirty = false; }
 
     protected double computeXpNeeded(int currentLevel) {
         return 50 + (currentLevel * currentLevel * 15);

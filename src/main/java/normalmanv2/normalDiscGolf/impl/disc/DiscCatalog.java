@@ -29,9 +29,16 @@ public final class DiscCatalog {
         this.customAssets = Map.copyOf(assets);
     }
 
-    public static DiscCatalog load(Path root, Logger logger) {
+    private static Map<String, DiscModel> builtInModels() {
         Map<String, DiscModel> models = new LinkedHashMap<>();
         DiscModel.builtIns().forEach(model -> models.put(model.id(), model));
+        return models;
+    }
+
+    public static DiscCatalog stock() { return new DiscCatalog(builtInModels(), Map.of()); }
+
+    public static DiscCatalog load(Path root, Logger logger) {
+        Map<String, DiscModel> models = builtInModels();
         Map<String, CustomDiscAssets> assets = new LinkedHashMap<>();
         try {
             Files.createDirectories(root);

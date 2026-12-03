@@ -68,6 +68,14 @@ val regressionChecks by tasks.registering(JavaExec::class) {
 }
 tasks.check { dependsOn(regressionChecks) }
 
+val candidateJar = tasks.shadowJar.flatMap { it.archiveFile }
+tasks.register<JavaExec>("exportReleasePacks") {
+    dependsOn(tasks.shadowJar)
+    classpath = files(candidateJar) + configurations.testRuntimeClasspath.get()
+    mainClass.set("normalmanv2.normalDiscGolf.impl.resourcepack.ResourcePackExport")
+    args(layout.buildDirectory.dir("release-packs/${project.version}").get().asFile.absolutePath)
+}
+
 val smokeTest = sourceSets.create("smokeTest")
 configurations[smokeTest.implementationConfigurationName].extendsFrom(configurations.testImplementation.get())
 smokeTest.compileClasspath += sourceSets.main.get().output

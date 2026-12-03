@@ -3,8 +3,7 @@ param(
     [ValidatePattern('^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$')]
     [string]$Version,
 
-    [Parameter(Mandatory)]
-    [string]$PackDirectory
+    [switch]$Offline
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,6 +14,7 @@ $jar = Join-Path $root "build/libs/NormalDiscGolf-$Version-all.jar"
 $releaseRoot = Join-Path $root 'build/releases'
 $output = Join-Path $releaseRoot $Version
 $bundle = Join-Path $releaseRoot "NormalDiscGolf-$Version.zip"
+$packDirectory = Join-Path $root "build/release-packs/$Version"
 $packNames = @(
     'NormalDiscGolfPack-1.19.4.zip',
     'NormalDiscGolfPack-1.21.8.zip',
@@ -40,6 +40,14 @@ function Read-ArchiveText([string]$Path, [string]$EntryName, [string[]]$Required
 if ((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath $bundle)) {
     throw "Release $Version already exists in $releaseRoot."
 }
+
+$gradleArgs = @("-Pversion=$Version", 'exportReleasePacks')
+if ($Offline) { $gradleArgs += '--offline' }
+Push-Location -LiteralPath $root
+try {
+    & (Join-Path $root 'gradlew.bat') @gradleArgs
+    if ($LASTEXITCODE -ne 0) { throw "Could not build the candidate JAR and export its resource packs." }
+} finally { Pop-Location }
 
 $descriptor = Read-ArchiveText $jar 'plugin.yml'
 $versionPattern = '(?m)^version:[ \t]*' + [regex]::Escape($Version) + '[ \t]*\r?$'

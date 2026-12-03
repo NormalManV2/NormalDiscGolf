@@ -2,6 +2,11 @@
 queue-countdown-seconds: 15
 # Private lobbies start sooner once the course is ready.
 private-queue-countdown-seconds: 3
+queue-preparation:
+  # Keep at most this many generated courses ready for queued lobbies.
+  max-ready-courses: 2
+  # Release a prepared course if its lobby is unready for this many seconds.
+  idle-seconds: 120
 turn-timeout-seconds: 90
 # Set to 0 to forfeit immediately when a player disconnects.
 reconnect-grace-seconds: 60

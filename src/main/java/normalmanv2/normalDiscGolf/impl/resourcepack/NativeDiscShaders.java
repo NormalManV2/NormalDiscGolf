@@ -3,7 +3,6 @@ package normalmanv2.normalDiscGolf.impl.resourcepack;
 import normalmanv2.normalDiscGolf.impl.disc.DiscCatalog;
 import normalmanv2.normalDiscGolf.impl.disc.DiscModel;
 import org.bukkit.NamespacedKey;
-import org.bukkit.plugin.Plugin;
 
 import java.io.IOException;
 import java.util.zip.ZipOutputStream;
@@ -32,10 +31,10 @@ final class NativeDiscShaders {
         return key != null && key.getNamespace().equals("ndg") && key.getKey().startsWith(FLIGHT);
     }
 
-    static void writeShader(ZipOutputStream zip, Plugin plugin) throws IOException {
-        try (var shader = plugin.getResource("ndg/shaders/26.3/item.vsh")) {
+    static void writeShader(ZipOutputStream zip) throws IOException {
+        try (var shader = NativeDiscShaders.class.getResourceAsStream("/ndg/shaders/26.3/item.vsh")) {
             if (shader == null) throw new IOException("Missing the NDG 26.3 item shader");
-            PackedIntegration.entry(zip, ROOT + "assets/minecraft/shaders/core/item.vsh", shader.readAllBytes());
+            ResourcePackExport.entry(zip, ROOT + "assets/minecraft/shaders/core/item.vsh", shader.readAllBytes());
         }
     }
 
@@ -45,7 +44,7 @@ final class NativeDiscShaders {
             writeModel(zip, disc, custom, false);
             writeModel(zip, disc, custom, true);
         }
-        PackedIntegration.entry(zip, ROOT + "assets/ndg/textures/item/flight/night_band.png",
+        ResourcePackExport.entry(zip, ROOT + "assets/ndg/textures/item/flight/night_band.png",
                 DiscPackModels.nightBand());
     }
 
@@ -57,13 +56,13 @@ final class NativeDiscShaders {
         int second = sprite && !night ? GLOSS_TINT : RIM_TINT;
         // The special item keys also resolve for earlier modern clients that skip the overlay.
         DiscPackModels.modelEntry(zip, id, disc.id());
-        PackedIntegration.entry(zip, ROOT + "assets/ndg/items/" + id + ".json", """
+        ResourcePackExport.entry(zip, ROOT + "assets/ndg/items/" + id + ".json", """
                 {"model":{"type":"minecraft:model","model":"ndg:item/%s","tints":[
                   {"type":"minecraft:constant","value":%d},{"type":"minecraft:constant","value":%d},
                   {"type":"minecraft:constant","value":%d},{"type":"minecraft:constant","value":%d},
                   {"type":"minecraft:constant","value":%d}]}}
                 """.formatted(id, first, second, first, first, first));
-        PackedIntegration.entry(zip, ROOT + "assets/ndg/models/item/" + id + ".json",
+        ResourcePackExport.entry(zip, ROOT + "assets/ndg/models/item/" + id + ".json",
                 custom == null ? DiscPackModels.flightModel(disc, night) : custom.shaderModel(night));
     }
 }

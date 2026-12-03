@@ -16,6 +16,7 @@ import normalmanv2.normalDiscGolf.impl.course.grid.CourseGridWorldCreator;
 import normalmanv2.normalDiscGolf.impl.course.library.FeaturedChallenge;
 import normalmanv2.normalDiscGolf.impl.course.obstacle.generator.ObstacleGenerator;
 import normalmanv2.normalDiscGolf.impl.manager.flight.DiscFlightManager;
+import normalmanv2.normalDiscGolf.impl.manager.round.queue.RoundQueueManager;
 import normalmanv2.normalDiscGolf.impl.round.*;
 import normalmanv2.normalDiscGolf.impl.util.BukkitCompatibility;
 import org.bukkit.Bukkit;
@@ -33,6 +34,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 
 public class RoundHandler {
 
@@ -43,6 +45,8 @@ public class RoundHandler {
     private final Set<GameRound> preparingRounds;
     private final Set<GameRound> roundsRequiringPreparation;
     private final Set<GameRound> preparedRounds;
+    private final Map<GameRound, Long> idleSince = new LinkedHashMap<>();
+    private final Set<GameRound> waitForReady = new HashSet<>();
     private final Set<GameRound> startWhenPrepared = new LinkedHashSet<>();
     private final Map<GameRound, BukkitTask> preparationTasks;
     private final Map<GameRound, BossBar> preparationBars;
@@ -70,7 +74,7 @@ public class RoundHandler {
         this.queueTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             var queue = NDGManager.getInstance().getRoundQueueManager();
             queue.tickRoundQueue();
-            prepareNext(queue.getQueuedRounds());
+            prepareNext(queue);
         }, 0, 20);
     }
 
@@ -85,7 +89,7 @@ public class RoundHandler {
 
         if (!this.courseReady(round)) {
             this.startWhenPrepared.add(round);
-            this.prepareNext(List.of());
+            this.prepareNext(NDGManager.getInstance().getRoundQueueManager());
             return;
         }
 
@@ -93,6 +97,9 @@ public class RoundHandler {
     }
 
     private void startPreparedRound(GameRound round) {
+        this.preparedRounds.remove(round);
+        this.idleSince.remove(round);
+        this.waitForReady.remove(round);
         if (round.getCourse() instanceof CustomCourse course) {
             List<String> errors = course.validate();
             if (!errors.isEmpty()) {
@@ -146,6 +153,8 @@ public class RoundHandler {
         DiscFlightManager.cleanupRound(round.getId());
         this.roundsRequiringPreparation.remove(round);
         this.preparedRounds.remove(round);
+        this.idleSince.remove(round);
+        this.waitForReady.remove(round);
         round.setState(RoundState.CANCEL);
         this.cleanupEndedRounds();
     }
@@ -260,11 +269,37 @@ public class RoundHandler {
 
     public boolean isBuildingCourse(GameRound round) { return preparingRounds.contains(round); }
 
-    public void prepareNext(Collection<GameRound> queued) {
+    private void prepareNext(RoundQueueManager queue) {
+        long now = System.nanoTime();
+        int maxPrepared = Math.max(1, plugin.getConfig().getInt("queue-preparation.max-ready-courses", 2));
+        long idleLimit = TimeUnit.SECONDS.toNanos(Math.max(1, plugin.getConfig().getInt("queue-preparation.idle-seconds", 120)));
+        for (GameRound round : List.copyOf(preparedRounds)) {
+            if (!queue.isRoundQueued(round) || queue.hasReadyRoster(round)) {
+                idleSince.remove(round);
+            } else if (now - idleSince.computeIfAbsent(round, ignored -> now) >= idleLimit) {
+                releaseIdlePreparation(round);
+            }
+        }
         if (!preparingRounds.isEmpty()) return;
-        java.util.stream.Stream.concat(startWhenPrepared.stream(), queued.stream())
-                .filter(this::needsPreparation).filter(round -> !round.getTeams().isEmpty())
-                .findFirst().ifPresent(this::prepareRound);
+        var queued = queue.getQueuedRounds();
+        var ready = java.util.stream.Stream.concat(startWhenPrepared.stream(), queued.stream().filter(queue::hasReadyRoster))
+                .filter(this::needsPreparation).filter(round -> !round.getTeams().isEmpty()).findFirst();
+        if (queued.stream().filter(preparedRounds::contains).count() >= maxPrepared) {
+            if (ready.isEmpty() || idleSince.isEmpty()) return;
+            releaseIdlePreparation(idleSince.keySet().iterator().next());
+        }
+        ready.or(() -> queued.stream().filter(this::needsPreparation)
+                .filter(round -> !round.getTeams().isEmpty() && !waitForReady.contains(round)).findFirst())
+                .ifPresent(this::prepareRound);
+    }
+
+    private void releaseIdlePreparation(GameRound round) {
+        preparedRounds.remove(round);
+        idleSince.remove(round);
+        roundsRequiringPreparation.add(round);
+        waitForReady.add(round);
+        releaseWorld(round.getId());
+        sendRoundMessage(round, ChatColor.YELLOW + "Released the idle course. Your lobby will prepare again when everyone is ready.");
     }
 
     private boolean needsPreparation(GameRound round) {
@@ -279,6 +314,7 @@ public class RoundHandler {
         }
 
         round.setState(RoundState.PREPARING);
+        this.waitForReady.remove(round);
         this.preparingRounds.add(round);
         plugin.diagnosticReports().noteCourse(round, Phase.PREPARING);
         this.sendRoundMessage(round, ChatColor.YELLOW + "Preparing course. The lobby stays open while the course builds.");
@@ -379,6 +415,8 @@ public class RoundHandler {
         this.startWhenPrepared.remove(round);
         this.roundsRequiringPreparation.remove(round);
         this.preparedRounds.remove(round);
+        this.idleSince.remove(round);
+        this.waitForReady.remove(round);
         NDGManager.getInstance().getRoundQueueManager().removeRoundFromQueue(round);
 
         if (message != null) {
@@ -517,6 +555,8 @@ public class RoundHandler {
         plugin.diagnosticReports().noteCourse(round, Phase.CANCELED);
         roundsRequiringPreparation.remove(round);
         preparedRounds.remove(round);
+        idleSince.remove(round);
+        waitForReady.remove(round);
         round.setState(RoundState.CANCEL);
         round.dispose();
         releaseWorld(round.getId());
@@ -539,19 +579,50 @@ public class RoundHandler {
             }
         }
         try {
-            Path directory = generated.directory();
-            Path marker = directory.resolve(".ndg-generated");
-            // Delete only a directory created and marked by this plugin instance.
-            if (Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) && directory.equals(directory.toRealPath())
-                    && Files.readString(marker).equals(name)) {
-                try (var paths = Files.walk(directory)) {
-                    for (Path file : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
-                }
-            }
+            deleteMarkedWorld(generated.directory(), name);
             ownedWorlds.remove(name);
         } catch (IOException exception) {
             plugin.getLogger().warning("Could not remove generated course " + name + ": " + exception.getMessage());
         }
+    }
+
+    public void cleanupAbandonedWorlds() {
+        Path container = Bukkit.getWorldContainer().toPath().toAbsolutePath().normalize();
+        Path dimensions = BukkitCompatibility.generatedWorldDirectory("ndg_unused").toAbsolutePath().normalize().getParent();
+        Set<Path> loaded = new HashSet<>();
+        for (World world : Bukkit.getWorlds()) loaded.add(world.getWorldFolder().toPath().toAbsolutePath().normalize());
+        for (Path root : new LinkedHashSet<>(List.of(container, dimensions))) {
+            if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) continue;
+            try (var entries = Files.newDirectoryStream(root, "ndg_*")) {
+                for (Path directory : entries) {
+                    String name = directory.getFileName().toString();
+                    if (loaded.contains(directory) || Bukkit.getWorld(name) != null
+                            || !name.matches("ndg_[a-z0-9_-]+_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")) continue;
+                    try {
+                        if (deleteMarkedWorld(directory, name)) plugin.getLogger().info("Removed abandoned NDG course " + name);
+                    } catch (IOException failure) {
+                        plugin.getLogger().warning("Could not remove abandoned NDG course " + name + ": " + failure.getMessage());
+                    }
+                }
+            } catch (IOException failure) {
+                plugin.getLogger().warning("Could not check for abandoned NDG courses in " + root + ": " + failure.getMessage());
+            }
+        }
+    }
+
+    private static boolean deleteMarkedWorld(Path directory, String name) throws IOException {
+        Path marker = directory.resolve(".ndg-generated");
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || !directory.equals(directory.toRealPath())
+                || !Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || Files.size(marker) != name.length()
+                || !Files.readString(marker).equals(name)) return false;
+        try (var paths = Files.walk(directory)) {
+            for (Path file : paths.sorted(Comparator.reverseOrder()).toList()) {
+                if (!file.equals(marker) && !file.equals(directory)) Files.delete(file);
+            }
+        }
+        Files.delete(marker);
+        Files.delete(directory);
+        return true;
     }
 
     public List<GameRound> getActiveRounds() {
@@ -601,6 +672,8 @@ public class RoundHandler {
         this.startWhenPrepared.clear();
         this.roundsRequiringPreparation.clear();
         this.preparedRounds.clear();
+        this.idleSince.clear();
+        this.waitForReady.clear();
         for (String name : new HashSet<>(ownedWorlds.keySet())) releaseWorld(name);
     }
 }

@@ -40,7 +40,7 @@ final class LegacyDiscModels {
     void write(ZipOutputStream zip) throws IOException {
         for (var entry : overrides.entrySet()) {
             var carrier = entry.getKey().getKey().getKey();
-            PackedIntegration.entry(zip, "assets/minecraft/models/item/" + carrier + ".json",
+            ResourcePackExport.entry(zip, "assets/minecraft/models/item/" + carrier + ".json",
                     "{\"parent\":\"minecraft:item/generated\",\"textures\":{\"layer0\":\"minecraft:item/" + carrier
                             + "\"},\"overrides\":[" + String.join(",", entry.getValue()) + "]}");
         }

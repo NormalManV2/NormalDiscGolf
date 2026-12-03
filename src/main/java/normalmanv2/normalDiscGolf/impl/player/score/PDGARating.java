@@ -13,6 +13,7 @@ public class PDGARating {
     private int peakRating;
     private int lastRoundRating;
     private Division division;
+    private boolean dirty;
 
     public PDGARating() {
         this.totalRounds = 0;
@@ -41,6 +42,7 @@ public class PDGARating {
     }
 
     public void setDivision(Division division) {
+        this.dirty |= this.division != division;
         this.division = division;
     }
 
@@ -50,6 +52,7 @@ public class PDGARating {
         }
         this.rating = rating;
         this.peakRating = Math.max(peakRating, rating);
+        this.dirty = true;
     }
 
     public void restore(int totalRounds, double totalScore, double averageScore, int rating, Division division) {
@@ -65,7 +68,11 @@ public class PDGARating {
         this.peakRating = Math.max(this.rating, peakRating);
         this.lastRoundRating = Bounds.clamp(lastRoundRating, 0, 1200);
         this.division = division == null ? Division.JUNIOR : division;
+        this.dirty = true;
     }
+
+    public boolean isDirty() { return dirty; }
+    public void markSaved() { dirty = false; }
 
     public CareerDivision getCareerDivision() { return CareerDivision.forRating(rating); }
     public int getPeakRating() { return peakRating; }

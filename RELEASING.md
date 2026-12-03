@@ -29,7 +29,7 @@ Build with Java 21. Pass the candidate version explicitly so the plugin descript
 
 ```powershell
 .\gradlew.bat "-Pversion=1.0.0-rc.2" check shadowJar
-.\scripts\Package-Release.ps1 -Version 1.0.0-rc.2 -PackDirectory build/v1-rc2-pack-exports
+.\scripts\Package-Release.ps1 -Version 1.0.0-rc.2
 ```
 
-Supply the four server exports named above in the pack directory. The packaging script checks the embedded plugin version, pack formats and shader overlay before it writes the bundle and `SHA256SUMS.txt` under `build/releases`.
+The packaging script generates all four stock packs using the candidate JAR and the same exporter a live server uses. It checks the embedded plugin version, pack formats, and shader overlay before writing the bundle and `SHA256SUMS.txt` under `build/releases`. Use `-Offline` if the Gradle dependencies are already cached.

@@ -141,7 +141,6 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
                 player.setCollidable(false);
                 player.setFoodLevel(20);
                 player.setFireTicks(0);
-                player.closeInventory();
                 normalmanv2.normalDiscGolf.impl.listener.RoundPlayerListener.giveKit(player,
                         (normalmanv2.normalDiscGolf.impl.round.RoundImpl) this.round);
             }
@@ -262,9 +261,8 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
         if (!trackRecords) {
             for (Team team : round.getTeams()) for (UUID id : team.getTeamMembers()) {
                 ScoreCard card = round.getScoreCardByTeam(team);
-                var data = round.getPlayerDataManager().getDataByPlayer(id);
-                if (card != null && data != null)
-                    payRoundCredits(id, Bukkit.getPlayer(id), data, card, format, holes, day, creditsPerBasket, false);
+                if (card != null) payRoundCredits(id, Bukkit.getPlayer(id), round.getPlayerDataManager().getOrLoadPlayerData(id),
+                        card, format, holes, day, creditsPerBasket, false);
             }
             return;
         }
@@ -278,10 +276,7 @@ public class DefaultRoundLifecycle implements DelegateRoundLifecycle {
             }
 
             for (UUID playerId : team.getTeamMembers()) {
-                PlayerData playerData = this.round.getPlayerDataManager().getDataByPlayer(playerId);
-                if (playerData == null) {
-                    continue;
-                }
+                PlayerData playerData = this.round.getPlayerDataManager().getOrLoadPlayerData(playerId);
 
                 Player player = Bukkit.getPlayer(playerId);
                 if (format.countsForStrokeRating()) {

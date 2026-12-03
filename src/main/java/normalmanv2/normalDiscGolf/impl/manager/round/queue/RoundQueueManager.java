@@ -495,6 +495,12 @@ public class RoundQueueManager {
         return Collections.unmodifiableSet(this.queuedRounds);
     }
 
+    public boolean hasReadyRoster(GameRound round) {
+        if (!shouldStartRound(round)) return false;
+        PrivateLobby lobby = privateLobbies.get(round);
+        return lobby == null || lobbyRoster(round, lobby).stream().allMatch(ReadyPlayer::ready);
+    }
+
     public void tickRoundQueue() {
         Iterator<GameRound> iterator = this.queuedRounds.iterator();
         while (iterator.hasNext()) {

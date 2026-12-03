@@ -243,7 +243,14 @@ public final class RoundPlayState {
             player.sendMessage(ChatColor.YELLOW + "Your round reconnect window expired.");
             return true;
         }
-        NDGManager.getInstance().getPlayerSessionManager().beginPlayer(this.round, player);
+        try {
+            NDGManager.getInstance().getPlayerSessionManager().beginPlayer(this.round, player);
+        } catch (RuntimeException failure) {
+            plugin().getLogger().log(java.util.logging.Level.WARNING, "Could not protect reconnecting player " + id, failure);
+            leave(id);
+            player.sendMessage(ChatColor.RED + "Could not protect your inventory. You were returned to the lobby.");
+            return true;
+        }
         if (!RoundPresentation.returnToRound(player, this.round)) {
             plugin().diagnosticReports().noteRoundEvent(this.round, RoundEvent.HANDOFF_FAILED, absence.stage());
             NDGManager.getInstance().getRoundHandler().leavePlayer(player);

@@ -46,7 +46,7 @@ import java.util.stream.Collectors;
 
 public class NDGManager {
     private final PlayerDataManager playerDataManager;
-    private final PlayerSessionManager playerSessionManager = new PlayerSessionManager();
+    private final PlayerSessionManager playerSessionManager;
     private final RoundHandler roundHandler;
     private final DiscRegistry discRegistry = new DiscRegistry();
     private final DiscCatalog discCatalog;
@@ -78,6 +78,7 @@ public class NDGManager {
 
     private NDGManager() {
         this.plugin = NormalDiscGolfPlugin.getPlugin(NormalDiscGolfPlugin.class);
+        this.playerSessionManager = new PlayerSessionManager(this.plugin);
         this.discCatalog = DiscCatalog.load(plugin.getDataFolder().toPath().resolve("custom-discs"), plugin.getLogger());
         this.customCourses = new CustomCourseStore(plugin.getDataFolder().toPath().resolve("custom-courses"), plugin.getLogger());
         this.courseLibrary = new FileCourseLibraryStore(plugin.getDataFolder().toPath().resolve("course-library"), plugin.getLogger());
@@ -216,7 +217,7 @@ public class NDGManager {
     public void initializeOnlinePlayers() {
         for (Player player : Bukkit.getOnlinePlayers()) {
             this.playerDataManager.getOrCreatePlayerData(player.getUniqueId());
-            this.playerSessionManager.restorePlayer(player);
+            this.playerSessionManager.recoverOnJoin(player);
         }
     }
 }

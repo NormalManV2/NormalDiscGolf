@@ -13,11 +13,11 @@ public class PlayerJoinListener implements Listener {
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         NDGManager manager = NDGManager.getInstance();
+        if (!manager.getPlayerSessionManager().recoverOnJoin(player)) return;
         manager.getPlayerDataManager().getOrCreatePlayerData(player.getUniqueId());
         if (manager.getPlayerDataManager().isProfileReadOnly(player.getUniqueId())) {
             player.sendMessage(ChatColor.YELLOW + "NDG could not load your profile. Profile progress is temporary until a server admin restores it.");
         }
-        manager.getPlayerSessionManager().restorePlayer(player);
         manager.getRoundHandler().reconnectPlayer(player);
         try { manager.getPacked().send(player); } catch (java.io.IOException | RuntimeException exception) {
             org.bukkit.Bukkit.getLogger().warning("Could not send disc golf pack: " + exception.getMessage());
@@ -32,6 +32,6 @@ public class PlayerJoinListener implements Listener {
         manager.getRoundQueueManager().removePlayerFromQueue(player.getUniqueId());
         manager.getRoundHandler().disconnectPlayer(player);
         manager.getPlayerSessionManager().restorePlayer(player);
-        manager.getPlayerDataManager().savePlayerData(player.getUniqueId());
+        manager.getPlayerDataManager().releasePlayerData(player.getUniqueId());
     }
 }

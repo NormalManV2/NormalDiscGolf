@@ -97,7 +97,9 @@ public class PlayerProfileStore {
             throw new InvalidConfigurationException("Unsupported player profile schema. Use a compatible plugin build or restore a backup.");
         }
         if (configuration.getKeys(false).isEmpty()) throw new InvalidConfigurationException("Player profile is empty.");
-        return readProfile(configuration);
+        var data = readProfile(configuration);
+        if (Integer.valueOf(SCHEMA_VERSION).equals(version)) data.markSaved();
+        return data;
     }
 
     private PlayerData readProfile(YamlConfiguration configuration) {
@@ -188,6 +190,7 @@ public class PlayerProfileStore {
             } finally {
                 Files.deleteIfExists(temporary);
             }
+            playerData.markSaved();
             return true;
         } catch (IOException exception) {
             this.plugin.getLogger().log(Level.WARNING, "Could not save player profile " + playerId, exception);

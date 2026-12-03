@@ -31,13 +31,13 @@ final class DiscPackModels {
             }
             DiscAppearance colors = disc.appearance();
             boolean starterDriver = id.equals(DiscModel.STARTER_DRIVER.id());
-            PackedIntegration.entry(zip, "assets/ndg/textures/item/" + id + "_plate.png",
+            ResourcePackExport.entry(zip, "assets/ndg/textures/item/" + id + "_plate.png",
                     starterDriver ? plateTexture(disc, 0xc97a4c, 0xb46a41, 0xe3ac7a, 0xead3aa)
                             : plateTexture(disc, colors.plate(), mix(colors.plate(), colors.rim(), .28),
                             mix(colors.plate(), colors.accent(), .55), colors.accent()));
-            PackedIntegration.entry(zip, "assets/ndg/textures/item/" + id + "_rim.png",
+            ResourcePackExport.entry(zip, "assets/ndg/textures/item/" + id + "_rim.png",
                     rimTexture(starterDriver ? 0xb66b42 : colors.rim()));
-            PackedIntegration.entry(zip, "assets/ndg/models/item/" + id + ".json",
+            ResourcePackExport.entry(zip, "assets/ndg/models/item/" + id + ".json",
                     starterDriver ? driverModel(disc, false, false) : model(disc));
         }
         modelEntry(zip, "putter", DiscModel.STARTER_PUTTER.id());
@@ -52,7 +52,7 @@ final class DiscPackModels {
     }
 
     static void modelEntry(ZipOutputStream zip, String item, String model) throws IOException {
-        PackedIntegration.entry(zip, "assets/ndg/items/" + item + ".json",
+        ResourcePackExport.entry(zip, "assets/ndg/items/" + item + ".json",
                 "{\"model\":{\"type\":\"minecraft:model\",\"model\":\"ndg:item/" + model + "\"}}");
     }
 

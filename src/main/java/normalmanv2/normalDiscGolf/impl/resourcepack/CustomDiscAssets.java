@@ -115,9 +115,9 @@ public final class CustomDiscAssets {
     }
 
     void write(ZipOutputStream zip, String id) throws IOException {
-        PackedIntegration.entry(zip, "assets/ndg/models/item/" + id + ".json", model);
+        ResourcePackExport.entry(zip, "assets/ndg/models/item/" + id + ".json", model);
         for (Map.Entry<String, byte[]> texture : textures.entrySet())
-            PackedIntegration.entry(zip, "assets/ndg/textures/" + texture.getKey() + ".png", texture.getValue());
+            ResourcePackExport.entry(zip, "assets/ndg/textures/" + texture.getKey() + ".png", texture.getValue());
     }
 
     boolean hasGeometry() {

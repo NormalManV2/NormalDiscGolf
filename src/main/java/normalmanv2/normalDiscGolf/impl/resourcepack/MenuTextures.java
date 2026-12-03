@@ -137,15 +137,15 @@ public final class MenuTextures {
                 {"type":"bitmap","file":"ndg:%s","ascent":8,"height":9,"chars":["%s"]}
                 """.formatted(meterPath, ShotMeterSkin.CELLS).strip());
         png(zip, "assets/ndg/", meterPath, shotMeterCells());
-        PackedIntegration.entry(zip, "assets/minecraft/font/default.json",
+        ResourcePackExport.entry(zip, "assets/minecraft/font/default.json",
                 "{\"providers\":[" + String.join(",", providers) + "]}");
         for (Icon icon : Icon.values()) {
             if (icon.materials.length == 0) continue;
             String model = icon.key.getKey();
             png(zip, "assets/ndg/", "item/" + model + ".png", iconTexture(icon));
-            PackedIntegration.entry(zip, "assets/ndg/models/item/" + model + ".json",
+            ResourcePackExport.entry(zip, "assets/ndg/models/item/" + model + ".json",
                     "{\"parent\":\"minecraft:item/generated\",\"textures\":{\"layer0\":\"ndg:item/" + model + "\"}}");
-            PackedIntegration.entry(zip, "assets/ndg/items/" + model + ".json",
+            ResourcePackExport.entry(zip, "assets/ndg/items/" + model + ".json",
                     "{\"model\":{\"type\":\"minecraft:model\",\"model\":\"ndg:item/" + model + "\"}}");
         }
     }
@@ -169,12 +169,12 @@ public final class MenuTextures {
             }
             art.dispose();
             png(zip, root, "item/" + model + "_accent.png", accent);
-            PackedIntegration.entry(zip, root + "textures/item/" + model + "_accent.png.mcmeta",
+            ResourcePackExport.entry(zip, root + "textures/item/" + model + "_accent.png.mcmeta",
                     "{\"animation\":{\"frametime\":3,\"interpolate\":true}}");
-            PackedIntegration.entry(zip, root + "models/item/" + model + ".json", """
+            ResourcePackExport.entry(zip, root + "models/item/" + model + ".json", """
                     {"parent":"minecraft:item/generated","textures":{"layer0":"ndg:item/%1$s","layer1":"ndg:item/%1$s_accent"}}
                     """.formatted(model));
-            PackedIntegration.entry(zip, root + "items/" + model + ".json", """
+            ResourcePackExport.entry(zip, root + "items/" + model + ".json", """
                     {"model":{"type":"minecraft:model","model":"ndg:item/%s","tints":[
                       {"type":"minecraft:constant","value":16777215},{"type":"minecraft:constant","value":%d}]}}
                     """.formatted(model, NativeDiscShaders.MENU_TINT));
@@ -291,6 +291,6 @@ public final class MenuTextures {
     private static void png(ZipOutputStream zip, String root, String path, BufferedImage image) throws IOException {
         var output = new ByteArrayOutputStream();
         ImageIO.write(image, "png", output);
-        PackedIntegration.entry(zip, root + "textures/" + path, output.toByteArray());
+        ResourcePackExport.entry(zip, root + "textures/" + path, output.toByteArray());
     }
 }

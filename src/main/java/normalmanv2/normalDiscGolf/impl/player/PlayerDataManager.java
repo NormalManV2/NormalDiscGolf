@@ -1,6 +1,7 @@
 package normalmanv2.normalDiscGolf.impl.player;
 
 import normalmanv2.normalDiscGolf.impl.player.profile.PlayerProfileStore;
+import normalmanv2.normalDiscGolf.impl.player.score.RoundSummary;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.configuration.InvalidConfigurationException;
@@ -8,14 +9,18 @@ import org.bukkit.configuration.InvalidConfigurationException;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 public class PlayerDataManager {
     public enum PrizeResult { PAID, ALREADY_PAID, SAVE_FAILED }
 
+    private static final int RECENT_SUMMARIES = 32;
     private final Map<UUID, PlayerData> playerData;
     private final PlayerProfileStore profileStore;
+    private final Map<UUID, RoundSummary> recentOfflineSummaries = new LinkedHashMap<>();
 
     public PlayerDataManager(PlayerProfileStore profileStore) {
         this.playerData = new HashMap<>();
@@ -35,7 +40,11 @@ public class PlayerDataManager {
     }
 
     public PlayerData getOrLoadPlayerData(UUID uuid) {
-        return this.playerData.computeIfAbsent(uuid, this.profileStore::load);
+        return this.playerData.computeIfAbsent(uuid, id -> {
+            PlayerData data = this.profileStore.load(id);
+            data.setLatestRoundSummary(recentOfflineSummaries.remove(id));
+            return data;
+        });
     }
 
     public boolean hasPlayerData(UUID uuid) {
@@ -54,7 +63,27 @@ public class PlayerDataManager {
             return false;
         }
 
-        return this.profileStore.save(playerId, this.getPlayerName(playerId), data);
+        boolean saved = this.profileStore.save(playerId, this.getPlayerName(playerId), data);
+        if (saved && Bukkit.getPlayer(playerId) == null) evict(playerId);
+        return saved;
+    }
+
+    public void releasePlayerData(UUID playerId) {
+        if (flushPlayerData(playerId)) evict(playerId);
+    }
+
+    private boolean flushPlayerData(UUID playerId) {
+        PlayerData data = this.playerData.get(playerId);
+        // A corrupt profile is protected on disk. Do not replace it with temporary defaults.
+        return data == null || isProfileReadOnly(playerId) || !data.isDirty() || savePlayerData(playerId);
+    }
+
+    private void evict(UUID playerId) {
+        PlayerData data = this.playerData.remove(playerId);
+        if (data == null || data.getLatestRoundSummary() == null) return;
+        recentOfflineSummaries.put(playerId, data.getLatestRoundSummary());
+        if (recentOfflineSummaries.size() > RECENT_SUMMARIES)
+            recentOfflineSummaries.remove(recentOfflineSummaries.keySet().iterator().next());
     }
 
     public PrizeResult creditCompetitionPrize(UUID id, String competitionId, int credits) {
@@ -106,19 +135,22 @@ public class PlayerDataManager {
         current.setRangeTargetBest(loaded.getRangeTargetBest());
         current.setDecalLocker(loaded.getDecalLocker());
         current.setCompetitionRewards(loaded.getCompetitionRewards());
+        if (!loaded.isDirty()) current.markSaved();
     }
 
     public boolean saveAll() {
         boolean saved = true;
-        for (UUID playerId : this.playerData.keySet()) {
-            // Backups should include the protected disk copy, never the temporary defaults.
-            if (!isProfileReadOnly(playerId)) saved &= this.savePlayerData(playerId);
+        for (UUID playerId : List.copyOf(this.playerData.keySet())) {
+            boolean flushed = flushPlayerData(playerId);
+            if (flushed && Bukkit.getPlayer(playerId) == null) evict(playerId);
+            saved &= flushed;
         }
         return saved;
     }
 
     public void clear() {
         this.playerData.clear();
+        this.recentOfflineSummaries.clear();
     }
 
     private String getPlayerName(UUID playerId) {
